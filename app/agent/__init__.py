@@ -20,6 +20,13 @@ from .contracts import (
     ToolReceipt,
     TraceSink,
 )
+from .langfuse_sink import (
+    JsonlTraceSink,
+    LangfuseConfig,
+    LangfuseTraceSink,
+    build_trace_sink_from_env,
+    sanitize_trace_data,
+)
 from .llm import (
     DeepSeekConfig,
     EmptyModelResponseError,
@@ -73,12 +80,15 @@ __all__ = [
     'FIFORateLimiter',
     'InMemoryTraceSink',
     'InputSanitizationMiddleware',
+    'JsonlTraceSink',
     'LLMError',
     'LLMPermanentError',
     'LLMResponse',
     'LLMStage',
     'LLMTransientError',
     'LLMUsage',
+    'LangfuseConfig',
+    'LangfuseTraceSink',
     'LoopDetectionMiddleware',
     'MiddlewareChain',
     'MiddlewareState',
@@ -102,5 +112,7 @@ __all__ = [
     'attach_unverified_warning',
     'build_default_tool_registry',
     'build_request_messages',
+    'build_trace_sink_from_env',
+    'sanitize_trace_data',
     'select_model',
 ]

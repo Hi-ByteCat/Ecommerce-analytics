@@ -105,3 +105,16 @@ def test_v5_to_v6_migration_adds_agent_tables_idempotently(isolated_engine):
         assert db.scalar(select(AgentRun.status).where(AgentRun.id == 'run_v6_check')) == 'queued'
         assert db.scalar(select(AgentEvent.event_type).where(AgentEvent.run_id == 'run_v6_check')) == 'plan'
         assert db.scalar(select(AgentApproval.status).where(AgentApproval.id == 'appr_v6_check')) == 'pending'
+
+
+def test_v6_agent_tables_compile_valid_postgresql_ddl():
+    from sqlalchemy.dialects import postgresql
+    from sqlalchemy.schema import CreateIndex, CreateTable
+
+    pg_dialect = postgresql.dialect()
+    for model in (AgentRun, AgentEvent, AgentApproval):
+        ddl = str(CreateTable(model.__table__).compile(dialect=pg_dialect))
+        assert f'CREATE TABLE {model.__tablename__}' in ddl
+        for idx in model.__table__.indexes:
+            idx_ddl = str(CreateIndex(idx).compile(dialect=pg_dialect))
+            assert 'CREATE INDEX' in idx_ddl

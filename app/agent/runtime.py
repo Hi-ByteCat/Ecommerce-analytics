@@ -34,6 +34,7 @@ from .contracts import (
     ToolReceipt,
     TraceSink,
 )
+from .llm import LLMError
 from .middlewares import MiddlewareChain, MiddlewareState
 from .tools import ToolRegistry, build_default_tool_registry
 from .verifier import DeterministicVerifier, VerificationResult, attach_unverified_warning
@@ -821,9 +822,17 @@ class AgentOrchestrator:
                 receipts=receipts,
                 mw_state=mw_state,
             )
-        except Exception as exc:
-            error_code = getattr(exc, 'code', 'runtime_error')
-            return self._fail_run(run_id, error_code=error_code, message=str(exc), usage_totals=usage_totals)
+        except AgentRuntimeError as exc:
+            return self._fail_run(run_id, error_code=exc.code, message=exc.message, usage_totals=usage_totals)
+        except LLMError as exc:
+            return self._fail_run(run_id, error_code=exc.code, message='模型服务调用失败，请稍后重试', usage_totals=usage_totals)
+        except Exception:
+            return self._fail_run(
+                run_id,
+                error_code='runtime_error',
+                message='分析执行发生内部异常，已终止本次运行（不透出内部堆栈）',
+                usage_totals=usage_totals,
+            )
 
     def _execute_tool_batch(
         self,

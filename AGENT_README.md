@@ -19,7 +19,7 @@ flowchart TB
         Orch --> Tools[ToolRegistry 受控 7 工具<br/>extra=forbid · 零裸 SQL · 强注入 ActorScope]
         Orch --> Verifier[DeterministicVerifier<br/>整数分精确核验 · R# 引用检查 · 2 轮自修]
         Orch --> SB[StreamBridge<br/>DB after_seq 断连重放 + 实时去重]
-        Orch -.-> Trace[TraceSink 协议<br/>预留 Langfuse / 审计对接]
+        Orch -.-> Trace[TraceSink 协议<br/>LangfuseTraceSink 异步批量上报<br/>降级 JsonlTraceSink / NullTraceSink]
     end
 
     Tools --> Domain[核心业务纯函数<br/>metrics.aggregate/breakdown · overview · models]
@@ -41,6 +41,8 @@ flowchart TB
 4. **代码级确定性数字核验（Zero Financial Hallucination）**：`DeterministicVerifier` 仅信任成功工具返回的整数分（`cents`）与预计算的精确派生差值/比率，差 `0.01` 元即判不通过并触发最多 2 轮自动纠错；2 轮仍不通过显式附加 `[UNVERIFIED_WARNING]`。
 5. **HITL 审批与防撤权竞态**：`create_query_preview` 挂起运行并落库 `agent_approvals` + 5 分钟一次性 `Preview`；恢复审批时通过 `BEGIN IMMEDIATE` / `SELECT ... FOR UPDATE` 行锁重检当前账号启用状态、地区、数据源授权与版本，任何变更均原子终止分支并返回 `HTTP 409 Conflict`。
 6. **DeepSeek 适配与批量评测限流**：支持 `deepseek-chat` / `deepseek-reasoner` 阶段分级路由、`reasoning_content` 多轮回放、空 `choices` 拦截、严格 FIFO 并发准入队列（`FIFORateLimiter`）与单调递增的 `429 Retry-After` 共享冷却窗口。
+7. **Langfuse 可观测适配器与安全降级**：`app/agent/langfuse_sink.py` 实现 `LangfuseTraceSink`（异步批量上报 Trace / Generation / Span / `deterministic_verifier` & `zero_hallucination` Score，支持敏感字段脱敏与上游异常静默容错）；未配置 `LANGFUSE_PUBLIC_KEY`/`LANGFUSE_SECRET_KEY` 时按 `JsonlTraceSink` → `NullTraceSink` 顺序无侵入降级。
+8. **PostgreSQL 事务迁移幂等性与前端脱敏**：`app/migrate.py` 在 PostgreSQL 上通过 `pg_advisory_xact_lock` 单事务升级 `v5 → v6` 并保持重入幂等；运行时未预期异常不向 SSE 透出堆栈/SQL，前端 `app/static/agent.js` 零 `innerHTML` 并对 `[UNVERIFIED_WARNING]`、`403`、`409` 及敏感凭据/路径执行显式脱敏渲染。
 
 ---
 
@@ -75,7 +77,9 @@ export DEEPSEEK_API_KEY="your-deepseek-api-key"   # 切勿写入 Git
 
 ## 四、消融实验结果（60 题 `eval/dataset_v2.json`）
 
-> 下表为最新一次离线 Mock 消融自检结果（真实 DeepSeek API 实测时直接替换为 `ablation_live_all.md` 数据即可）：
+> **评测口径说明**：严格区分 **离线 Mock 自检（`--mode mock`）** 与 **真实 DeepSeek API 实测（`--mode live`）**，两者绝不混用。当前仓库不含 `.env` / `DEEPSEEK_API_KEY`，以下保留最新一次 **离线 Mock 自检** 基线；配置 `.env` 后运行 `--mode live --ablation all` 即可产出真实模型对比报表 `eval/reports/ablation_live_all.md`。
+
+### 4.1 离线 Mock 消融自检（`eval/reports/ablation_mock_all.md`）
 
 <!-- ABLATION_TABLE_START -->
 | 版本 | 说明 | 总通过率 | 零数字幻觉率 | 单步问数 | 澄清拒答 | 多步归因/对账 | 安全越权拦截 | 故障容错 | 平均工具步数 | P50 / P95 耗时 (ms) | 平均 Token | 估算费用 (CNY) |
@@ -87,3 +91,17 @@ export DEEPSEEK_API_KEY="your-deepseek-api-key"   # 切勿写入 Git
 
 > 注：以上数据来自 `eval/reports/ablation_mock_all.md`（离线确定性 Mock 回归：验证了单步上限、确定性核验拦截 `0.01` 元幻觉、大输出落盘、死循环熔断、HITL 409 撤权、以及 V3 在 `staged_router` + `429/503` 注入下的零降级恢复）。在 `.env` 配置 `DEEPSEEK_API_KEY` 后执行 `--mode live --ablation all` 即可生成真实模型消融报表 `eval/reports/ablation_live_all.md`。
 <!-- ABLATION_TABLE_END -->
+
+### 4.2 真实 DeepSeek API 消融实测（待配置 `.env` 后生成）
+
+- **状态**：当前仓库根目录未配置 `.env` 且环境变量中未设置 `DEEPSEEK_API_KEY`（未从其他项目复制密钥），因此 `eval/reports/ablation_live_all.md` 尚未生成。
+- **复现命令**：
+  ```bash
+  # 1. 在项目根目录创建 .env（已纳入 .gitignore）并填入 DEEPSEEK_API_KEY
+  # 2. 先跑小样本验证（如 V0 vs V2 vs V3），或直接跑全量 60 题对比
+  .venv/bin/python eval/run_eval.py --mode live --ablation v0 --limit 10 --concurrency 2
+  .venv/bin/python eval/run_eval.py --mode live --ablation v2 --limit 10 --concurrency 2
+  .venv/bin/python eval/run_eval.py --mode live --ablation v3 --limit 10 --concurrency 2
+  # 全量 60 题四档消融：
+  .venv/bin/python eval/run_eval.py --mode live --ablation all --concurrency 3
+  ```

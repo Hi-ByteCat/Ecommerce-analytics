@@ -29,6 +29,8 @@ from app.agent import (
     RunBudget,
     RunSnapshot,
     StreamBridge,
+    TraceSink,
+    build_trace_sink_from_env,
 )
 
 
@@ -71,8 +73,16 @@ def _raise_http(exc: AgentRuntimeError) -> None:
 
 
 _shared_bridge = StreamBridge()
+_shared_trace_sink: TraceSink | None = None
 _client_override: AnalyticsAgentClient | None = None
 _active_tasks: set[asyncio.Task[Any]] = set()
+
+
+def _get_trace_sink() -> TraceSink:
+    global _shared_trace_sink
+    if _shared_trace_sink is None:
+        _shared_trace_sink = build_trace_sink_from_env()
+    return _shared_trace_sink
 
 
 def set_agent_client_override(client: AnalyticsAgentClient | None) -> None:
@@ -88,10 +98,12 @@ def _resolve_client(session_factory: Callable[[], Session], routing_mode: Routin
         cfg = DeepSeekConfig.from_env(routing_mode=routing_mode)
     except LLMPermanentError as exc:
         raise HTTPException(status_code=503, detail={'code': exc.code, 'message': '模型未配置，请先在服务端设置 DEEPSEEK_API_KEY'}) from exc
+    sink = _get_trace_sink()
     return AnalyticsAgentClient(
         session_factory,
-        PatchedDeepSeekClient(cfg),
+        PatchedDeepSeekClient(cfg, trace_sink=sink),
         stream_bridge=_shared_bridge,
+        trace_sink=sink,
     )
 
 

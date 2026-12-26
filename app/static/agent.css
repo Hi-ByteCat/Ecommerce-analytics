@@ -5,4 +5,5 @@
 .agent-badge { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: #e0f2fe; color: #0369a1; font-weight: 600; }
 .agent-ref { display: inline-block; padding: 0 6px; margin: 0 2px; border-radius: 4px; background: #eef2ff; color: #3730a3; font-weight: 600; font-size: 12px; }
 .agent-warning { padding: 10px 12px; border-radius: 8px; background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; font-weight: 600; }
+.agent-warn-tag { display: inline-block; padding: 0 6px; margin: 0 2px; border-radius: 4px; background: #fee2e2; color: #991b1b; font-weight: 700; font-size: 12px; }
 .agent-answer { white-space: pre-wrap; line-height: 1.7; }
