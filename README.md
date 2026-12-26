@@ -2,6 +2,47 @@
 
 面向电商运营的指标查询工作台，后端使用 FastAPI 和 SQLAlchemy。管理员导入订单并分配数据权限，分析人员可以预览查询范围、执行指标计算，并查看当时使用的数据快照和统计口径。
 
+## 架构与数据流
+
+```mermaid
+flowchart TB
+    Browser["浏览器工作台 (app/static/, Bearer 会话)"] --> MW["FastAPI 入口与中间件 (app/main.py · app/schemas.py)"]
+
+    subgraph Routes["AuditedRoute 事务审计路由 (app/audit.py)"]
+        direction LR
+        Admin["初始化 / 用户权限 / CSV 导入"]
+        Query["两阶段查询 (/api/previews -> /execute)"]
+        Reconcile["退款对账 (/api/sources/{id}/reconciliations)"]
+    end
+
+    MW -->|"限速 / 安全头 / require_user"| Admin
+    MW -->|"限速 / 安全头 / require_user"| Query
+    MW -->|"限速 / 安全头 / require_user"| Reconcile
+
+    Admin --> Orders["订单与退款明细校验 (app/orders.py)"]
+    Query --> Metrics["数据库内指标聚合 (app/metrics.py)"]
+    Reconcile --> Recon["账单解析 / SHA-256 幂等 / 逐笔比对 (app/reconciliation.py)"]
+
+    subgraph DB["SQLAlchemy 持久层 (SQLite / PostgreSQL · app/models.py · app/migrate.py v5)"]
+        direction LR
+        AuthTbl["users · sessions · grants · bootstrap"]
+        DataTbl["sources · orders · refund_events"]
+        FlowTbl["previews · query_history · refund_reconciliations · audit_events"]
+    end
+
+    Admin -->|"PBKDF2 哈希与授权变更"| AuthTbl
+    Orders -->|"整批事务写入不可变快照"| DataTbl
+    Query -->|"执行前加锁复核权限与数据版本"| AuthTbl
+    Query -->|"原子占用预览并记录历史"| FlowTbl
+    Metrics -->|"按数据源 / 地区 / 日期聚合"| DataTbl
+    Recon -->|"按快照与账期读取系统退款"| DataTbl
+    Recon -->|"唯一约束幂等保存对账报告"| FlowTbl
+    Routes -.->|"成功同事务 / 失败回滚后写审计"| FlowTbl
+
+    Cleanup["维护脚本 (python -m app.cleanup)"] -.->|"清理过期 previews / sessions"| FlowTbl
+    Cleanup -.-> AuthTbl
+```
+
 ## 功能
 
 - 初始化令牌保护、PBKDF2 密码哈希、8 小时会话、退出失效、停用账号及单进程登录限速。
