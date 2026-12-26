@@ -83,6 +83,9 @@ def test_concurrent_upload(context):
 def test_upgrade_from_v3(isolated_engine, context):
     sid, admin = context
     with isolated_engine.begin() as conn:
+        conn.exec_driver_sql('DROP TABLE agent_approvals')
+        conn.exec_driver_sql('DROP TABLE agent_events')
+        conn.exec_driver_sql('DROP TABLE agent_runs')
         conn.exec_driver_sql('DROP TABLE refund_reconciliations')
         conn.exec_driver_sql('UPDATE schema_version SET version=3')
     main.init_db()
@@ -142,6 +145,9 @@ def test_v4_reports_keep_contents_and_identity(isolated_engine, context):
     sid, admin = context
     old = run(sid, admin, ROWS)
     with isolated_engine.begin() as conn:
+        conn.exec_driver_sql('DROP TABLE agent_approvals')
+        conn.exec_driver_sql('DROP TABLE agent_events')
+        conn.exec_driver_sql('DROP TABLE agent_runs')
         if isolated_engine.dialect.name == 'postgresql':
             conn.exec_driver_sql('DROP INDEX ix_orders_source_region_status_id')
         conn.exec_driver_sql('DROP INDEX ix_reconciliation_source_created_id')

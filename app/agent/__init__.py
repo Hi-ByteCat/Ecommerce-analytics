@@ -1,0 +1,106 @@
+"""Pure Agent Harness package for e-commerce analytics.
+
+Strictly isolated from FastAPI / Starlette so offline tests, evaluations, and
+the HTTP gateway share the exact same execution contracts.
+"""
+from .client import AnalyticsAgentClient
+from .contracts import (
+    ActorScope,
+    ChatMessage,
+    InMemoryTraceSink,
+    LLMResponse,
+    LLMStage,
+    LLMUsage,
+    NullTraceSink,
+    NumericFact,
+    RoutingMode,
+    RunBudget,
+    ToolCall,
+    ToolContext,
+    ToolReceipt,
+    TraceSink,
+)
+from .llm import (
+    DeepSeekConfig,
+    EmptyModelResponseError,
+    FIFORateLimiter,
+    LLMError,
+    LLMPermanentError,
+    LLMTransientError,
+    PatchedDeepSeekClient,
+    build_request_messages,
+    select_model,
+)
+from .middlewares import (
+    InputSanitizationMiddleware,
+    LoopDetectionMiddleware,
+    MiddlewareChain,
+    MiddlewareState,
+    TokenBudgetAndCompactionMiddleware,
+    ToolOutputBudgetMiddleware,
+)
+from .runtime import (
+    AgentNotFoundError,
+    AgentOrchestrator,
+    AgentPermissionError,
+    AgentRuntimeError,
+    ApprovalConflictError,
+    EventRecord,
+    RunSnapshot,
+    StreamBridge,
+)
+from .tools import ToolRegistry, ToolSpec, build_default_tool_registry
+from .verifier import (
+    DeterministicVerifier,
+    VerificationIssue,
+    VerificationResult,
+    attach_unverified_warning,
+)
+
+__all__ = [
+    'ActorScope',
+    'AgentNotFoundError',
+    'AgentOrchestrator',
+    'AgentPermissionError',
+    'AgentRuntimeError',
+    'AnalyticsAgentClient',
+    'ApprovalConflictError',
+    'ChatMessage',
+    'DeepSeekConfig',
+    'DeterministicVerifier',
+    'EmptyModelResponseError',
+    'EventRecord',
+    'FIFORateLimiter',
+    'InMemoryTraceSink',
+    'InputSanitizationMiddleware',
+    'LLMError',
+    'LLMPermanentError',
+    'LLMResponse',
+    'LLMStage',
+    'LLMTransientError',
+    'LLMUsage',
+    'LoopDetectionMiddleware',
+    'MiddlewareChain',
+    'MiddlewareState',
+    'NullTraceSink',
+    'NumericFact',
+    'PatchedDeepSeekClient',
+    'RoutingMode',
+    'RunBudget',
+    'RunSnapshot',
+    'StreamBridge',
+    'TokenBudgetAndCompactionMiddleware',
+    'ToolCall',
+    'ToolContext',
+    'ToolOutputBudgetMiddleware',
+    'ToolReceipt',
+    'ToolRegistry',
+    'ToolSpec',
+    'TraceSink',
+    'VerificationIssue',
+    'VerificationResult',
+    'attach_unverified_warning',
+    'build_default_tool_registry',
+    'build_request_messages',
+    'select_model',
+]

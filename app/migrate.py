@@ -5,10 +5,22 @@ from decimal import Decimal
 from sqlalchemy import CheckConstraint, UniqueConstraint, inspect, select, text
 from sqlalchemy.schema import AddConstraint, CreateColumn
 
-from app.models import Base, History, Order, Reconciliation, RefundEvent, SchemaVersion, Source, refund_scope_index
+from app.models import (
+    AgentApproval,
+    AgentEvent,
+    AgentRun,
+    Base,
+    History,
+    Order,
+    Reconciliation,
+    RefundEvent,
+    SchemaVersion,
+    Source,
+    refund_scope_index,
+)
 
 
-VERSION = 5
+VERSION = 6
 # Frozen v1 contract. Verify before rebuilding tables so unknown columns are never lost.
 V1_COLUMNS = {
     'bootstrap': 'id',
@@ -189,10 +201,16 @@ def upgrade(engine):
         tables = set(inspector.get_table_names())
         if 'schema_version' in tables:
             versions = conn.execute(select(SchemaVersion.id, SchemaVersion.version)).all()
-            if versions not in ([(1, 2)], [(1, 3)], [(1, 4)], [(1, VERSION)]):
+            if versions not in ([(1, 2)], [(1, 3)], [(1, 4)], [(1, 5)], [(1, VERSION)]):
                 raise RuntimeError(f'不支持的数据库版本 {versions!r}')
             version = versions[0][1]
-            added_in = {RefundEvent.__table__: 3, Reconciliation.__table__: 4}
+            added_in = {
+                RefundEvent.__table__: 3,
+                Reconciliation.__table__: 4,
+                AgentRun.__table__: 6,
+                AgentEvent.__table__: 6,
+                AgentApproval.__table__: 6,
+            }
             for table in Base.metadata.tables.values():
                 if version < added_in.get(table, 1):
                     if table.name in tables:
@@ -213,6 +231,10 @@ def upgrade(engine):
                 conn.exec_driver_sql('ALTER TABLE refund_reconciliations ADD COLUMN end_date DATE')
                 for index in Reconciliation.__table__.indexes:
                     index.create(conn)
+            if version < 6:
+                AgentRun.__table__.create(conn)
+                AgentEvent.__table__.create(conn)
+                AgentApproval.__table__.create(conn)
             if version < VERSION:
                 if conn.dialect.name == 'postgresql':
                     refund_scope_index.create(conn, checkfirst=True)
