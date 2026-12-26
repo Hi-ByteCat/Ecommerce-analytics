@@ -2,6 +2,38 @@
 const $ = id => document.getElementById(id);
 let token = '', previewId = null;
 const names = {payment_amount:'支付金额',paid_orders:'支付订单数',average_order_value:'客单价',refund_amount:'退款金额'};
+const moneyFmt = new Intl.NumberFormat('zh-CN', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+const intFmt = new Intl.NumberFormat('zh-CN');
+function formatMoney(value) {
+  if (value === null || value === undefined || value === '') return '—';
+  const num = Number(value);
+  return Number.isFinite(num) ? '¥' + moneyFmt.format(num) : String(value);
+}
+function formatMetricValue(metric, value) {
+  if (value === null || value === undefined || value === '') return '—';
+  const num = Number(value);
+  if (!Number.isFinite(num)) return String(value);
+  return metric === 'paid_orders' ? intFmt.format(num) + ' 单' : '¥' + moneyFmt.format(num);
+}
+function createPill(text, tone) {
+  const span = document.createElement('span');
+  span.className = 'pill ' + (tone || 'pill-muted');
+  span.textContent = text;
+  return span;
+}
+function statusPill(code) {
+  const n = Number(code);
+  if (n >= 200 && n < 300) return createPill(String(code), 'pill-ok');
+  if (n === 401 || n === 403 || n >= 500) return createPill(String(code), 'pill-danger');
+  if (n === 409 || n === 429) return createPill(String(code), 'pill-warn');
+  return createPill(String(code ?? '—'), 'pill-muted');
+}
+function numSpan(text, extraClass) {
+  const span = document.createElement('span');
+  span.className = 'num' + (extraClass ? ' ' + extraClass : '');
+  span.textContent = text;
+  return span;
+}
 async function api(path, body, method) {
   const response = await fetch('/api'+path, {method:method || (body ? 'POST':'GET'), headers:{'Content-Type':'application/json', ...(token ? {Authorization:'Bearer '+token}:{})}, ...(body ? {body:JSON.stringify(body)}:{})});
   const data = await response.json();
@@ -45,10 +77,10 @@ const refreshHistory = tablePage('/history', 'history', 'history-more', row => {
   const scope = [row.source_name, row.region, row.channel].filter(Boolean);
   if (row.source_version != null) scope.push('数据 v' + row.source_version);
   if (row.definition_version != null) scope.push('口径 v' + row.definition_version);
-  if (row.matched_count != null) scope.push(row.matched_count + ' 条');
-  if (row.duration_ms != null) scope.push(row.duration_ms + ' ms');
-  return [row.id, names[row.metric], row.start_date + ' 至 ' + row.end_date,
-          row.value, scope.join(' · ') || '—'];
+  if (row.matched_count != null) scope.push(intFmt.format(row.matched_count) + ' 条');
+  if (row.duration_ms != null) scope.push(intFmt.format(row.duration_ms) + ' ms');
+  return [numSpan('#' + row.id), names[row.metric], row.start_date + ' 至 ' + row.end_date,
+          numSpan(formatMetricValue(row.metric, row.value)), scope.join(' · ') || '—'];
 }, null, items => renderRecent(items));
 const actions = {
   'user.create': '创建用户', 'user.access': '更新访问权限',
@@ -57,17 +89,22 @@ const actions = {
   'system.setup': '初始化管理员', 'refund.reconcile': '退款对账',
 };
 const refreshAudit = tablePage('/audit', 'audit', 'audit-more', row => {
-  const d = row.details;
+  const d = row.details && typeof row.details === 'object' ? row.details : {};
   const detail = [
     d.reason, names[d.metric],
     d.target_user_id != null && '目标用户 ' + d.target_user_id,
     d.source_id != null && '数据源 ' + d.source_id,
-    d.rows != null && '导入 ' + d.rows + ' 行',
-    d.matched_count != null && '命中 ' + d.matched_count + ' 行',
+    d.rows != null && '导入 ' + intFmt.format(d.rows) + ' 行',
+    d.matched_count != null && '命中 ' + intFmt.format(d.matched_count) + ' 行',
   ].filter(Boolean).join(' · ');
-  return [new Date(row.created_at).toLocaleString(), row.actor_id,
-          actions[row.action] || row.action, row.status_code, detail || '—'];
+  return [new Date(row.created_at).toLocaleString(), row.actor_id == null ? '—' : numSpan('#' + row.actor_id),
+          actions[row.action] || row.action, statusPill(row.status_code), detail || (typeof row.details === 'string' ? row.details : '—')];
 });
+function pickDefaultSourceId(sources) {
+  if (!sources.length) return '';
+  const primary = sources.find(s => /主数据|全渠道|主快照/.test(String(s.name || '')));
+  return String((primary || sources[0]).id);
+}
 async function refreshSources() {
   const session = token, data = await api('/sources');
   if (session !== token) return;
@@ -77,11 +114,18 @@ async function refreshSources() {
   overview.replaceChildren(...data.map(s => new Option(s.name, s.id)));
   if (data.length) {
     overview.value = data.some(s => String(s.id) === previousOverview) ? previousOverview :
-      String(Math.max(...data.map(s => s.id)));
+      pickDefaultSourceId(data);
   }
   $('source').replaceChildren(...data.map(s => new Option(s.name, s.id)));
+  if (data.length) $('source').value = pickDefaultSourceId(data);
   if ($('agent-source')) {
+    const prevAgent = $('agent-source').value;
     $('agent-source').replaceChildren(new Option('自动选择授权数据源', ''), ...data.map(s => new Option(s.name, s.id)));
+    if (data.some(s => String(s.id) === prevAgent)) {
+      $('agent-source').value = prevAgent;
+    } else if (data.length) {
+      $('agent-source').value = pickDefaultSourceId(data);
+    }
   }
   $('bill-source').replaceChildren();
   if (!$('admin').hidden) {
@@ -101,7 +145,7 @@ bind('setup','submit',async e=>{const data=formData(e.target);const response=awa
 bind('logout','click',async()=>{await api('/logout',{});token='';$('overview-source').replaceChildren();renderRecent([]);await refreshOverview();document.title='电商指标工作台';clearPreview();clearBill();if (typeof resetAgentView === 'function') resetAgentView();$('reconcile').reset();for(const id of ['history','audit','users','result','source-list','source','bill-source','plan'])$(id).replaceChildren();for(const id of ['history-more','audit-more'])$(id).hidden=true;$('workspace').hidden=true;$('admin').hidden=true;$('auth').hidden=false;$('logout').hidden=true;await refreshBillHistory();});
 bind('query','submit',async e=>{clearPreview();const data=formData(e.target);data.source_id=Number(data.source_id);data.channel=data.channel||null;const p=await api('/previews',data);previewId=p.id;$('plan').textContent=`数据源：${p.source}\n指标：${names[p.query.metric]}\n日期：${p.query.start_date} 至 ${p.query.end_date}（含首尾日）\n统计依据：${p.date_basis}\n地区：${p.region||'全部授权地区'}\n渠道：${p.query.channel||'全部'}\n预览有效期：5 分钟`;$('preview').hidden=false;$('result').textContent='';});
 $('query').addEventListener('input',clearPreview);
-bind('execute','click',async()=>{if(!previewId)return;const id=previewId;clearPreview();const r=await api(`/previews/${id}/execute`,{});$('result').textContent=`${names[r.metric]}：${r.value}（${r.count} 条记录）`;await refreshHistory();});
+bind('execute','click',async()=>{if(!previewId)return;const id=previewId;clearPreview();const r=await api(`/previews/${id}/execute`,{});$('result').textContent=`${names[r.metric]}：${formatMetricValue(r.metric, r.value)}（${intFmt.format(r.count)} 条记录）`;await refreshHistory();});
 bind('refresh','click',()=>refreshHistory());
 bind('history-more','click',()=>refreshHistory(true));
 bind('audit-refresh','click',()=>refreshAudit());
@@ -122,6 +166,7 @@ bind('user','submit',async e=>{const d=formData(e.target);await api('/users',{us
 
 let billRevision = 0, billItems = [], shown = 0;
 const billStatuses = {amount_mismatch:'金额不符', system_only:'仅系统', channel_only:'仅渠道', review:'待核对'};
+const billStatusTones = {amount_mismatch:'pill-warn', system_only:'pill-danger', channel_only:'pill-danger', review:'pill-info'};
 function billPeriod(report) {
   return report.start_date ? report.start_date + ' 至 ' + report.end_date : '整个快照';
 }
@@ -134,7 +179,7 @@ const refreshBillHistory = tablePage(() => {
   button.dataset.reportId = report.id;
   button.textContent = '查看报告';
   button.setAttribute('aria-label', '查看报告 #' + report.id);
-  return [report.id, new Date(report.created_at).toLocaleString(), billPeriod(report), button];
+  return [numSpan('#' + report.id), new Date(report.created_at).toLocaleString(), billPeriod(report), button];
 }, 'bill-history-empty');
 function resetBillForm() {
   for (const name of ['bill', 'start_date', 'end_date']) $('reconcile').elements[name].value = '';
@@ -150,19 +195,29 @@ function clearBill() {
 function showBillRows() {
   for (const item of billItems.slice(shown, shown + 50)) {
     const row = $('bill-rows').insertRow();
-    for (const value of [billStatuses[item.status], item.order_id, item.refund_id,
-                         item.system_amount, item.channel_amount, item.difference]) {
-      row.insertCell().textContent = value ?? '—';
-    }
+    const diffNum = Number(item.difference);
+    const diffClass = Number.isFinite(diffNum) ? (diffNum > 0 ? 'diff-pos' : (diffNum < 0 ? 'diff-neg' : 'diff-zero')) : '';
+    const diffLabel = Number.isFinite(diffNum)
+      ? ((diffNum > 0 ? '+' : '') + '¥' + moneyFmt.format(diffNum))
+      : (item.difference ?? '—');
+    const cells = [
+      createPill(billStatuses[item.status] || item.status || '未知', billStatusTones[item.status] || 'pill-muted'),
+      item.order_id ?? '—',
+      item.refund_id ?? '—',
+      numSpan(formatMoney(item.system_amount)),
+      numSpan(formatMoney(item.channel_amount)),
+      numSpan(diffLabel, diffClass),
+    ];
+    for (const value of cells) row.insertCell().append(value);
     shown++;
   }
   $('bill-more').hidden = shown >= billItems.length;
 }
 function showBill(report) {
   billItems = report.items;
-  $('bill-summary').textContent = '报告 #' + report.id + ' · ' + billPeriod(report) + ' · 系统 ' + report.system_total +
-    ' 元 · 渠道 ' + report.channel_total + ' 元 · 差额 ' + report.difference + ' 元 · 已匹配 ' +
-    report.matched + ' 笔 · 差异及待核对 ' + report.items.length + ' 条';
+  $('bill-summary').textContent = '报告 #' + report.id + ' · ' + billPeriod(report) + ' · 系统 ' + formatMoney(report.system_total) +
+    ' · 渠道 ' + formatMoney(report.channel_total) + ' · 差额 ' + formatMoney(report.difference) + ' · 已匹配 ' +
+    intFmt.format(report.matched) + ' 笔 · 差异及待核对 ' + intFmt.format(report.items.length) + ' 条';
   showBillRows();
   $('bill-result').hidden = false;
 }

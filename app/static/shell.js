@@ -31,9 +31,15 @@ function renderRecent(items) {
   $('recent-empty').hidden = items.length > 0;
   for (const item of items.slice(0,4)) {
     const row = table.insertRow();
-    for (const value of [names[item.metric], item.start_date + ' → ' + item.end_date, item.value]) {
-      row.insertCell().textContent = value;
-    }
+    const formatted = typeof formatMetricValue === 'function'
+      ? formatMetricValue(item.metric, item.value)
+      : item.value;
+    const cells = [names[item.metric], item.start_date + ' → ' + item.end_date, formatted];
+    cells.forEach((value, idx) => {
+      const td = row.insertCell();
+      if (idx === 2) td.className = 'num';
+      td.textContent = value;
+    });
   }
 }
 

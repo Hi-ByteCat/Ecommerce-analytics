@@ -77,14 +77,17 @@
 .ov-channel {
   display: grid;
   align-items: center;
-  grid-template-columns: 8px minmax(35px, 1fr) auto minmax(42px, auto);
+  grid-template-columns: 8px minmax(35px, 1fr) auto minmax(46px, auto);
   gap: 8px;
-  padding: 7px 0;
+  padding: 8px 4px;
   border-top: 1px solid #eef1ee;
+  border-radius: 6px;
   font-size: 12px;
-  line-height: 1.2;
+  line-height: 1.25;
   font-variant-numeric: tabular-nums;
+  transition: background .12s ease;
 }
+.ov-channel:hover { background: #f7faf8; }
 .ov-channel:first-child { border: 0; }
 .ov-channel-name { color: #34463e; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
 .ov-channel-value { color: #65776e; text-align: right; }
