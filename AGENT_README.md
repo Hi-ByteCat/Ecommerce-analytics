@@ -4,7 +4,13 @@
 
 ---
 
-## 一、系统架构图
+## 一、界面实景与系统架构
+
+| 经营总览（6 个月趋势与渠道构成） | 退款对账与悬浮经营助手联动 |
+|---|---|
+| ![经营总览](docs/images/01_overview.png) | ![退款对账与悬浮经营助手](docs/images/03_reconcile_copilot.png) |
+
+> 智能分析页多步归因、2 轮自动口径校准与核验明细实景见 [02_agent_analysis.png](docs/images/02_agent_analysis.png)。
 
 ```mermaid
 flowchart TB

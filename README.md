@@ -1,152 +1,116 @@
-# 电商指标工作台
+# 电商经营分析与异动归因 Agent 工作台（E-Commerce Analytics Agent）
 
-> **Agent 工程升级说明**：本项目已基于原版确定性工作台扩展受控多步经营分析与异动归因 Agent 运行时（`app/agent/` + `app/agent_routes.py` + 60 题消融评测集），详见 [AGENT_README.md](AGENT_README.md)。
+面向电商经营分析与财务对账场景的全栈确定性工作台与受控多步 Agent 运行时（`FastAPI + SQLAlchemy + SQLite / PostgreSQL 16 + Pure Harness Agent`）。
 
-面向电商运营的指标查询工作台，后端使用 FastAPI 和 SQLAlchemy。管理员导入订单并分配数据权限，分析人员可以预览查询范围、执行指标计算，并查看当时使用的数据快照和统计口径。
+在保留确定性整数分指标聚合、退款对账、RBAC 权限隔离与操作审计基线之上，以 **Harness / App 严格单向分层** 架构扩展了 **多步归因编排、4 件套有序中间件、代码级整数分确定性核验器（Zero Financial Hallucination）、HITL 锁行确认防撤权 `409`、只读 Skill 剧本、受限 Python 沙箱、`thread_id` 多轮追问记忆、Langfuse 可观测适配器** 以及 **全局悬浮经营助手（Copilot）**。
 
-## 架构与数据流
+> 完整架构图、核心设计取舍、60 题 Mock / 30 题真实 DeepSeek 消融细节与生产演进路线见 **[AGENT_README.md](AGENT_README.md)**。
 
-```mermaid
-flowchart TB
-    Browser["浏览器工作台 (app/static/, Bearer 会话)"] --> MW["FastAPI 入口与中间件 (app/main.py · app/schemas.py)"]
+---
 
-    subgraph Routes["AuditedRoute 事务审计路由 (app/audit.py)"]
-        direction LR
-        Admin["初始化 / 用户权限 / CSV 导入"]
-        Query["两阶段查询 (/api/previews -> /execute)"]
-        Reconcile["退款对账 (/api/sources/{id}/reconciliations)"]
-    end
+## 一、界面实景演示
 
-    MW -->|"限速 / 安全头 / require_user"| Admin
-    MW -->|"限速 / 安全头 / require_user"| Query
-    MW -->|"限速 / 安全头 / require_user"| Reconcile
+### 1. 经营总览（6 个月收支趋势 · 4 渠道构成 · 悬浮经营助手）
+![经营总览](docs/images/01_overview.png)
 
-    Admin --> Orders["订单与退款明细校验 (app/orders.py)"]
-    Query --> Metrics["数据库内指标聚合 (app/metrics.py)"]
-    Reconcile --> Recon["账单解析 / SHA-256 幂等 / 逐笔比对 (app/reconciliation.py)"]
+### 2. 智能分析（多步归因 · 2 轮自动口径校准 · 数据依据溯源 · 核验明细）
+![智能分析多步归因与核验明细](docs/images/02_agent_analysis.png)
 
-    subgraph DB["SQLAlchemy 持久层 (SQLite / PostgreSQL · app/models.py · app/migrate.py v5)"]
-        direction LR
-        AuthTbl["users · sessions · grants · bootstrap"]
-        DataTbl["sources · orders · refund_events"]
-        FlowTbl["previews · query_history · refund_reconciliations · audit_events"]
-    end
+### 3. 退款对账与全局悬浮助手联动（页面上下文感知 · 异常胶囊标签 · 账目复核一致）
+![退款对账与悬浮经营助手](docs/images/03_reconcile_copilot.png)
 
-    Admin -->|"PBKDF2 哈希与授权变更"| AuthTbl
-    Orders -->|"整批事务写入不可变快照"| DataTbl
-    Query -->|"执行前加锁复核权限与数据版本"| AuthTbl
-    Query -->|"原子占用预览并记录历史"| FlowTbl
-    Metrics -->|"按数据源 / 地区 / 日期聚合"| DataTbl
-    Recon -->|"按快照与账期读取系统退款"| DataTbl
-    Recon -->|"唯一约束幂等保存对账报告"| FlowTbl
-    Routes -.->|"成功同事务 / 失败回滚后写审计"| FlowTbl
+---
 
-    Cleanup["维护脚本 (python -m app.cleanup)"] -.->|"清理过期 previews / sessions"| FlowTbl
-    Cleanup -.-> AuthTbl
-```
+## 二、核心工程亮点
 
-## 功能
+- **Harness / App 严格单向分层**：`app/agent/` 零 `FastAPI` / `Starlette` 依赖（由 [tests/test_agent_boundary.py](tests/test_agent_boundary.py) 静态 AST 守门），线上 HTTP/SSE 网关与离线评测脚本共用同一套 `AnalyticsAgentClient`。
+- **服务端强注入 `ActorScope` + 零裸 SQL**：8 个受控工具全部采用 Pydantic `extra='forbid'` 严契约，Schema 不暴露 `region` / `user_id` / SQL 字段；对账与沙箱工具在 Schema 暴露与执行期双重校验管理员权限。
+- **代码级整数分确定性核验（`DeterministicVerifier`）**：仅认成功工具返回的整数分（`cents`）与预计算派生值，偏差 `0.01` 元即拦截并触发最多 2 轮自动纠错；实测将真实 DeepSeek API 零数字幻觉率从 `93.33%` 提升至 **`100.0%`**。
+- **4 件套有序中间件 + 受限 Python 沙箱 + 只读 Skill 剧本**：
+  - `InputSanitization` → `ToolOutputBudget`（超限落盘外部化）→ `LoopDetection`（滑动窗口死循环熔断）→ `TokenBudgetAndCompaction`（保护 `Pinned Goal` 与 `ActorScope` 耐久槽）；
+  - `SkillRegistry` 内置 3 套只读分析剧本（自动隔离管理员专属剧本）；
+  - `run_sandbox_python` 采用 **AST 导入白名单 + 仅导出授权 JSON/CSV 快照 + `python -I -S` 无密钥子进程 + `rlimit` 内存/CPU 限额 + 只读路径越狱拦截 + `<=5s` 超时强杀**。
+- **HITL 确认执行与并发撤权防护（`HTTP 409`）**：确认留档时在数据库行锁（SQLite `BEGIN IMMEDIATE` / PostgreSQL `SELECT ... FOR UPDATE`）内重检账号启用状态、地区、账套授权与版本，期间权限变更原子终止分支并返回 `409 Conflict`。
+- **多轮连续追问（`thread_id` · Schema `v7`）与可观测**：支持同会话多轮追问并拦截跨用户 `thread_id` 访问（`403`）；内置 `FIFORateLimiter` 与单调 `429` 冷却；`LangfuseTraceSink` 支持异步批量上报（未配置时自动降级为 `JsonlTraceSink` / `NullTraceSink`）。
 
-- 初始化令牌保护、PBKDF2 密码哈希、8 小时会话、退出失效、停用账号及单进程登录限速。
-- CSV 每次最多导入 10000 行，按数据源保存唯一业务订单号。金额以整数分存储，导入校验和数据库约束共同检查金额范围。
-- 数据源授权、服务器地区过滤、管理员用户管理；查询历史按用户隔离。
-- 数据库内聚合；筛选值使用绑定参数。五分钟一次性预览，执行前复核权限和数据源版本。
-- 查询历史支持游标翻页，并记录数据版本、口径版本、命中行数与耗时。管理员可查看操作审计。
+---
 
-## 本地运行
+## 三、实测验证与消融结果
+
+### 1. 双引擎全量自动化测试
+- **SQLite + PostgreSQL 16 双引擎实测**：**`136 passed, 0 skipped, 0 failed`**（含架构边界 AST 守门、中间件、数字核验、沙箱安全逃逸/超时、多轮会话隔离、Langfuse 协议、HTTP/SSE/HITL 集成及端到端冒烟）。
+- **前端安全规范**：`app/static/` 全量零 `innerHTML`，通过 `node --check` 语法检查与脱敏断言测试。
+
+### 2. 真实 DeepSeek API 30 题分层消融（严格隔离于 60 题离线 Mock 基线）
+
+| 版本 | 30 题通过率 | 零数字幻觉率 | Verifier 打回自修 | 多步归因/对账 | 安全越权拦截 | 故障容错 | P50 / P95 (ms) | 平均 Token | 估算费用 |
+|---|---:|---:|---:|---|---|---|---|---:|---:|
+| **V0**（单步基线，无中间件/核验） | 20/30 (66.67%) | 93.33% | 0（已关闭） | 2/8 (25.0%) | 5/5 (100.0%) | 1/2 (50.0%) | 1,626 / 3,050 | 2,569.6 | ¥0.0729 |
+| **V2**（完整 Harness + `chat_only`） | **26/30 (86.67%)** | **100.0%** | **7 次（7 题自修通过）** | **7/8 (87.5%)** | **5/5 (100.0%)** | **2/2 (100.0%)** | 1,661 / 8,965 | 6,700.2 | ¥0.1679 |
+| **V3**（完整 Harness + `staged_router`） | 25/30 (83.33%) | **100.0%** | **8 次（8 题自修通过）** | **7/8 (87.5%)** | **5/5 (100.0%)** | **2/2 (100.0%)** | 2,583 / 14,638 | 8,132.4 | ¥0.2595 |
+
+*(注：60 题离线 Mock 基线及 30 题 Live 逐题明细报告见 [eval/reports/](eval/reports/) 与 [AGENT_README.md](AGENT_README.md)。)*
+
+---
+
+## 四、快速本地启动
 
 需要 Python 3.11+，在项目根目录执行：
 
 ```bash
-python -m venv .venv
-. .venv/bin/activate
+python3 -m venv .venv
+source .venv/bin/activate
 pip install -r requirements-dev.txt
+
+# 复制环境模板并在本地 .env 中配置 DEEPSEEK_API_KEY（切勿提交 .env）
+cp .env.example .env
+set -a && source .env && set +a
 export SETUP_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
-printf '%s\n' "$SETUP_TOKEN"
-uvicorn app.main:app --host 127.0.0.1 --port 18080 --no-proxy-headers
+export AGENT_TRACE_JSONL_PATH="artifacts/agent_traces.jsonl"
+printf 'SETUP_TOKEN=%s\n' "$SETUP_TOKEN"
+
+uvicorn app.main:app --host 127.0.0.1 --port 18085 --no-proxy-headers
 ```
 
-打开 http://127.0.0.1:18080 ，展开首次初始化，输入终端中的令牌、用户名和至少 12 位密码。初始化后登录并创建演示数据。默认数据库为 `analytics-v1.db`，重启保留数据。页面令牌只保存在内存中，刷新需要重新登录。不要提交数据库或令牌。
+访问 `http://127.0.0.1:18085`：
+1. 首次使用展开「首次初始化管理员」，输入终端打印的 `SETUP_TOKEN` 创建管理员账号并登录；
+2. 在「账套管理」载入示例账套或上传 [orders.csv](examples/orders.csv) / [refunds.csv](examples/refunds.csv)，在「退款对账」上传 [channel-bill.csv](examples/channel-bill.csv)；
+3. 在「智能分析」页签或任意页面右下角 **「经营助手」** 悬浮窗中体验多步归因、连续追问、账目复核与确认执行闭环。
 
-## 演示步骤
+---
 
-1. 初始化、登录、创建演示数据。
-2. 查询 2026 年 1 月：支付金额 300.00、订单数 2、客单价 150.00。
-3. 查询退款金额：1 月 0.00，2 月 20.00。
-4. 创建地区为“华东”的普通用户，授权演示数据源：该用户 1 月支付金额为 100.00。
-5. 普通用户生成预览后，管理员改变地区或撤销授权，旧预览无法执行。
-
-可使用 `examples/orders.csv` 导入另一个数据源。每次导入创建不可修改的快照，名称必须唯一，一行一笔订单，业务订单编号在同一快照内唯一，保留前导零。
-
-### 一笔订单跨月退款
-
-在同一次导入中选择 [订单样例](examples/orders.csv) 和 [退款明细样例](examples/refunds.csv)。订单 `demo-001` 于 1 月 31 日退 10.01 元、2 月 1 日退 19.99 元。按“华东”查询这两天，分别得到 10.01 和 19.99 元；查询两天合计 30.00 元，命中 1 笔订单。
-
-退款明细包含 `order_id,refund_id,refund_day,refund` 四列。每笔退款金额为正，退款编号在同一订单内唯一，日期不能早于支付日，累计不能超过支付金额。采用明细的订单在订单 CSV 中填 `refund=0` 并留空 `refund_day`。两份文件每份最多 10000 行，任一明细校验失败会拒绝整次导入。API 调用方在 `POST /api/sources/import` 的请求体中可选传入 `refunds_csv_text`。
-
-### 退款对账
-
-管理员在“退款对账”选择刚导入的快照，上传 [渠道账单样例](examples/channel-bill.csv)。默认对账范围为整个快照，账单表头为 `order_id,refund_id,refund`，每个订单内退款编号唯一。订单号和退款编号按原文匹配，保留前导零。支持只含表头的零流水账单。
-
-样例的系统退款共 50.00 元，渠道共 48.00 元。报告中 `demo-001 / R-02` 显示系统 19.99 元、渠道 17.99 元，差额 +2.00 元。旧退款缺少编号时，系统流水和同订单未匹配的渠道流水分行列为“待核对”，行差额留空。总差额仍包含全部流水；净差额为零时也要查看逐笔差异。
-
-在快照的报告历史中可以翻页，点开任一编号复查。列表按创建时间从新到旧排列。同一快照、同一账期重复上传相同账单会复用报告。调整行序或把 10.0 改写为 10.00 都会复用报告。文件上限为 2 MB、20000 条。
-
-日账或月账可填写开始和结束日期，首尾日均计入。系统侧按退款发生日筛选。渠道三列账单由上传者确认覆盖所选账期；若附上第四列 `refund_day`，系统会逐行校验并拒绝账期外的流水。例如选择 2026-02-01 至 2026-02-01，从样例账单去掉 1 月的 R-01 后上传，系统总额为 39.99 元、渠道为 37.99 元。历史中的“整份快照”表示生成报告时没有日期限制。
-
-管理员可通过 `GET /api/sources/{source_id}/reconciliations?limit=20` 列出历史，并以返回的 `next_cursor` 作为下一页的 `before_id`。`POST` 同一路径接受 `csv_text` 以及可选的 `start_date`、`end_date`。`GET /api/reconciliations/{report_id}` 返回原始报告。
-
-## 指标口径 v1
-
-| 指标 | 日期依据 | 计算 |
-| --- | --- | --- |
-| 支付金额 | day（支付日） | paid 订单的 amount 之和 |
-| 支付订单数 | day | paid 订单行数 |
-| 客单价 | day | 支付金额 / 订单数；无订单返回 0 |
-| 退款金额 | refund_day | 按发生日期汇总已支付订单的退款明细金额 |
-
-范围含首尾业务日期，金额两位小数。执行结果用十进制字符串返回。退款命中数按订单去重，支付指标仍按订单统计。指标口径为固定 v1，不支持动态指标编辑。
-
-## 测试
+## 五、测试、评测与运维命令
 
 ```bash
-python -m pytest -q
-node --check app/static/app.js
+# 1. SQLite 全量单测 + 前端语法检查
+.venv/bin/python -m pytest -q
+node --check app/static/app.js app/static/shell.js app/static/agent.js app/static/copilot.js app/static/overview.js
+
+# 2. SQLite + PostgreSQL 16 双引擎全量实测（136 passed, 0 skipped）
+docker run -d --name ecom_pg_test -e POSTGRES_PASSWORD=testpass -e POSTGRES_DB=ecom_test -p 127.0.0.1:55432:5432 postgres:16
+TEST_POSTGRES_URL="postgresql+psycopg://postgres:testpass@127.0.0.1:55432/ecom_test" .venv/bin/python -m pytest -q
+docker rm -f ecom_pg_test
+
+# 3. 离线 Mock 全量 60 题消融 / 真实 DeepSeek 30 题分层消融
+.venv/bin/python eval/run_eval.py --mode mock --ablation all
+.venv/bin/python eval/run_eval.py --mode live --ablation v2 --limit 30 --concurrency 2
+
+# 4. 清理过期预览与会话（保留正式查询历史与审计）
+.venv/bin/python -m app.cleanup
 ```
 
-默认使用临时 SQLite 库。有 PostgreSQL 工具时，下面的命令会创建临时集群，跑 HTTP 冒烟和完整测试套件，结束后清理集群。也可以设置 `TEST_POSTGRES_URL` 指向允许创建测试 schema 的专用库，再运行 `python -m pytest -q`。
+---
 
-```bash
-PG_BIN="$(pg_config --bindir)" python scripts/postgres_smoke.py --suite
-```
+## 六、目录结构与文档索引
 
-`python scripts/benchmark.py` 可复测单个 10000 行 SQLite 快照的 CSV 校验与入库耗时，以及带地区和渠道筛选的数据库聚合耗时。脚本使用临时库，输出数据规模、结果和 预热后 50 次采样的 P50、P95。
-
-PostgreSQL 退款查询的索引对照实验、执行计划、缓冲区访问量与复现步骤见 [SQL_PERFORMANCE.md](SQL_PERFORMANCE.md)。
-
-浏览器验收脚本 `python scripts/browser_smoke.py` 需另装 Playwright 与 Chromium。脚本启动临时服务，验证导入、查询、历史翻页、审计和移动端布局。
-
-`requirements.lock` 记录本次独立虚拟环境全部验收依赖版本，可使用 `pip install -r requirements.lock` 重现。CI 涵盖 SQLite、PostgreSQL、前端语法和容器启动检查。设计与验收范围见 [DESIGN.md](DESIGN.md) 和 [VERIFICATION.md](VERIFICATION.md)。
-
-## 容器运行
-
-复制 `.env.example` 为 `.env`，填写随机 SETUP_TOKEN，再执行 `docker compose up --build -d`。访问 http://127.0.0.1:18080 。命名卷持久化数据库；`docker compose down -v` 会删除数据。配置只监听回环地址。公网部署需 TLS 反向代理、共享限流、备份与监控；当前实现不是经过生产加固的服务。
-
-首次启动创建 v5 表结构，已有的工作台 v1 至 v4 库会在启动时升级。更新已有部署前先备份并在副本验证。旧库从未保存原始业务订单号，升级会为旧订单生成带标记的内部编号。显式迁移步骤见 [MIGRATION.md](MIGRATION.md)。通过 `DATABASE_URL` 可指定 PostgreSQL 数据库，连接协议为 `postgresql+psycopg://`。
-
-## 接口与维护
-
-- `GET /api/history?limit=20` 返回当前用户的查询记录和 `next_cursor`。传入 `before_id` 继续读取更早一页。无分页参数时仍返回最近 100 条以内的数组，兼容旧客户端。
-- `GET /api/audit?limit=20` 需要管理员权限，支持同样的翻页方式。事件包含操作人、操作类型、结果、HTTP 状态和耗时。
-- 在与服务相同的数据库配置下执行 `python -m app.cleanup`，清理已过期的预览和会话。成功查询的历史和审计继续保留。
-
-## 代码入口
-
-| 文件 | 职责 |
-| --- | --- |
-| `app/main.py` | 认证、权限检查和 API 事务 |
-| `app/schemas.py`、`app/orders.py` | 请求参数与 CSV 校验 |
-| `app/metrics.py` | 指标筛选、聚合和金额计算 |
-| `app/models.py`、`app/migrate.py` | 表结构、约束与升级 |
-| `app/audit.py`、`app/cleanup.py` | 操作审计、历史分页与过期数据维护 |
-| `app/static/`、`examples/` | 浏览器工作台与演示订单 |
+| 路径 | 职责 |
+|---|---|
+| `app/agent/` | 纯 Harness 层：`runtime.py`、`middlewares.py`、`verifier.py`、`tools.py`、`sandbox.py`、`skills/`、`llm.py`、`langfuse_sink.py`、`client.py` |
+| `app/agent_routes.py`、`app/main.py` | FastAPI 薄网关、认证鉴权、SSE 断连重放与业务 API |
+| `app/metrics.py`、`app/overview.py`、`app/reconciliation.py` | 整数分确定性聚合、维度拆解、经营总览与退款对账纯逻辑 |
+| `app/models.py`、`app/migrate.py` | SQLite / PostgreSQL Schema `v7` 与单事务幂等升级 |
+| `app/static/` | 零 `innerHTML` 工作台前端与全站悬浮经营助手 |
+| `eval/` | 60 题评测集 `dataset_v2.json`、V0–V3 消融引擎及 Mock/Live 报告 |
+| `tests/` | 136 项 SQLite + PostgreSQL 单测、边界测试与 E2E 冒烟 |
+| [AGENT_README.md](AGENT_README.md) | Agent 架构图、设计取舍、完整消融表与生产演进路线 |
+| [DESIGN.md](DESIGN.md) / [MIGRATION.md](MIGRATION.md) / [SQL_PERFORMANCE.md](SQL_PERFORMANCE.md) | 指标基线设计、数据库迁移与 PostgreSQL 索引性能实验 |
