@@ -287,7 +287,7 @@
     for (const id of metrics) el(id).textContent = '—';
     el('overview-start-end').textContent = '';
     for (const id of ['trend-chart', 'channel-chart']) {
-      showStatus(el(id), source && session ? '正在加载…' : '暂无可用数据源');
+      showStatus(el(id), source && session ? '正在加载…' : '暂无可用账套');
     }
     if (!source || !session) return;
     const current = () => request === revision && token === session && sourceSelect.value === source && rangeSelect.value === range;

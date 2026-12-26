@@ -178,25 +178,35 @@
   font-variant-numeric: tabular-nums;
 }
 .agent-warning {
-  padding: 11px 14px;
-  margin-bottom: 12px;
+  padding: 10px 14px;
+  margin: 0 0 12px;
   border-radius: 9px;
-  background: #fef2f2;
-  border: 1px solid #f7c0c0;
-  color: #991b1b;
+  background: #fffbeb;
+  border: 1px solid #f2d590;
+  color: #8a520b;
   font-size: 13px;
-  font-weight: 620;
   line-height: 1.55;
+}
+.agent-warning summary {
+  color: #8a520b;
+  font-weight: 640;
+  cursor: pointer;
+}
+.agent-warning-detail {
+  margin-top: 8px;
+  font-weight: 450;
+  color: #6b420c;
+  font-size: 12.5px;
 }
 .agent-warn-tag {
   display: inline-block;
   padding: 1px 7px;
   margin: 0 2px;
   border-radius: 5px;
-  background: #fee2e2;
-  border: 1px solid #f5b5b5;
-  color: #991b1b;
-  font-weight: 700;
+  background: #fef3dc;
+  border: 1px solid #f0ce84;
+  color: #8a520b;
+  font-weight: 660;
   font-size: 12px;
 }
 .agent-answer {

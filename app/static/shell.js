@@ -1,6 +1,6 @@
 'use strict';
 
-const viewLabels = {overview:'经营总览', query:'指标查询', agent:'智能分析', sources:'数据源', reconcile:'退款对账',
+const viewLabels = {overview:'经营总览', query:'指标查询', agent:'智能分析', sources:'账套管理', reconcile:'退款对账',
                     users:'用户权限', audit:'操作审计'};
 
 function openView(name) {
@@ -15,6 +15,7 @@ function openView(name) {
   document.title = viewLabels[name] + ' · 电商指标工作台';
   $('notice').textContent = '';
   window.scrollTo(0, 0);
+  if (typeof window.refreshCopilotContext === 'function') window.refreshCopilotContext();
 }
 
 function enterWorkspace(username, admin) {

@@ -23,10 +23,15 @@ function createPill(text, tone) {
 }
 function statusPill(code) {
   const n = Number(code);
-  if (n >= 200 && n < 300) return createPill(String(code), 'pill-ok');
-  if (n === 401 || n === 403 || n >= 500) return createPill(String(code), 'pill-danger');
-  if (n === 409 || n === 429) return createPill(String(code), 'pill-warn');
-  return createPill(String(code ?? '—'), 'pill-muted');
+  let pill;
+  if (n >= 200 && n < 300) pill = createPill('成功', 'pill-ok');
+  else if (n === 401 || n === 403) pill = createPill('无权访问', 'pill-danger');
+  else if (n === 409) pill = createPill('范围已变更', 'pill-warn');
+  else if (n === 429) pill = createPill('请求过频', 'pill-warn');
+  else if (n >= 500) pill = createPill('服务异常', 'pill-danger');
+  else pill = createPill('已拦截', 'pill-muted');
+  if (Number.isFinite(n)) pill.title = '状态码 ' + n;
+  return pill;
 }
 function numSpan(text, extraClass) {
   const span = document.createElement('span');
@@ -74,32 +79,29 @@ function tablePage(path, tableId, moreId, cells, emptyId, onFirstPage) {
 }
 
 const refreshHistory = tablePage('/history', 'history', 'history-more', row => {
-  const scope = [row.source_name, row.region, row.channel].filter(Boolean);
-  if (row.source_version != null) scope.push('数据 v' + row.source_version);
-  if (row.definition_version != null) scope.push('口径 v' + row.definition_version);
-  if (row.matched_count != null) scope.push(intFmt.format(row.matched_count) + ' 条');
-  if (row.duration_ms != null) scope.push(intFmt.format(row.duration_ms) + ' ms');
-  return [numSpan('#' + row.id), names[row.metric], row.start_date + ' 至 ' + row.end_date,
+  const scope = [row.source_name, row.region || '全部授权地区', row.channel].filter(Boolean);
+  if (row.matched_count != null) scope.push('命中 ' + intFmt.format(row.matched_count) + ' 笔');
+  return [numSpan(String(row.id)), names[row.metric], row.start_date + ' 至 ' + row.end_date,
           numSpan(formatMetricValue(row.metric, row.value)), scope.join(' · ') || '—'];
 }, null, items => renderRecent(items));
 const actions = {
   'user.create': '创建用户', 'user.access': '更新访问权限',
-  'source.import': '导入数据源', 'source.demo': '创建演示数据',
-  'query.preview': '生成查询预览', 'query.execute': '执行预览',
+  'source.import': '导入账套', 'source.demo': '载入示例账套',
+  'query.preview': '生成查询方案', 'query.execute': '执行正式查询',
   'system.setup': '初始化管理员', 'refund.reconcile': '退款对账',
 };
 const refreshAudit = tablePage('/audit', 'audit', 'audit-more', row => {
   const d = row.details && typeof row.details === 'object' ? row.details : {};
   const detail = [
     d.reason, names[d.metric],
-    d.target_user_id != null && '目标用户 ' + d.target_user_id,
-    d.source_id != null && '数据源 ' + d.source_id,
+    d.target_user_id != null && '目标账号 ' + d.target_user_id,
+    d.source_id != null && '账套 ' + d.source_id,
     d.rows != null && '导入 ' + intFmt.format(d.rows) + ' 行',
-    d.matched_count != null && '命中 ' + intFmt.format(d.matched_count) + ' 行',
+    d.matched_count != null && '核对 ' + intFmt.format(d.matched_count) + ' 笔',
   ].filter(Boolean).join(' · ');
-  return [new Date(row.created_at).toLocaleString(), row.actor_id == null ? '—' : numSpan('#' + row.actor_id),
-          actions[row.action] || row.action, statusPill(row.status_code), detail || (typeof row.details === 'string' ? row.details : '—')];
-});
+  return [new Date(row.created_at).toLocaleString(), row.actor_id == null ? '系统' : ('账号 ' + row.actor_id),
+          actions[row.action] || row.action, statusPill(row.status_code), detail || '—'];
+}, 'audit-empty');
 function pickDefaultSourceId(sources) {
   if (!sources.length) return '';
   const primary = sources.find(s => /主数据|全渠道|主快照/.test(String(s.name || '')));
@@ -120,7 +122,7 @@ async function refreshSources() {
   if (data.length) $('source').value = pickDefaultSourceId(data);
   if ($('agent-source')) {
     const prevAgent = $('agent-source').value;
-    $('agent-source').replaceChildren(new Option('自动选择授权数据源', ''), ...data.map(s => new Option(s.name, s.id)));
+    $('agent-source').replaceChildren(new Option('自动匹配当前账套', ''), ...data.map(s => new Option(s.name, s.id)));
     if (data.some(s => String(s.id) === prevAgent)) {
       $('agent-source').value = prevAgent;
     } else if (data.length) {
@@ -134,16 +136,17 @@ async function refreshSources() {
   }
   if (previous !== $('bill-source').value) resetBillForm();
   clearBill();
-  $('source-list').textContent = data.map(s => `${s.id}: ${s.name}`).join('\n');
+  $('source-list').textContent = data.map(s => `序号 ${s.id}：${s.name}`).join('\n');
   clearPreview();
   await Promise.all([refreshOverview(), refreshBillHistory()]);
+  if (typeof window.refreshCopilotContext === 'function') window.refreshCopilotContext();
 }
-async function refreshUsers(){const data=await api('/users');$('users').replaceChildren();for(const u of data){const item=document.createElement('div');const title=document.createElement('p');title.textContent=`${u.username} · ${u.admin?'管理员':'普通用户'} · ${u.active?'启用':'禁用'}`;item.append(title);if(!u.admin){const form=document.createElement('form');const region=document.createElement('input');region.placeholder='地区，空为全部';region.value=u.region||'';const sources=document.createElement('input');sources.placeholder='数据源编号';sources.value=u.source_ids.join(',');const active=document.createElement('input');active.type='checkbox';active.checked=u.active;active.title='账号启用';const button=document.createElement('button');button.textContent='更新权限';form.append(region,sources,active,button);form.addEventListener('submit',async e=>{e.preventDefault();try{await api(`/users/${u.id}/access`,{region:region.value||null,source_ids:parseIds(sources.value),active:active.checked},'PUT');await refreshUsers();$('notice').textContent='权限已更新';}catch(err){$('notice').textContent=err.message;}});item.append(form);}$('users').append(item);}}
-function parseIds(value){if(!value.trim())return [];const ids=value.split(',').map(Number);if(ids.some(n=>!Number.isInteger(n)||n<1))throw new Error('数据源编号必须为正整数');return ids;}
+async function refreshUsers(){const data=await api('/users');$('users').replaceChildren();for(const u of data){const item=document.createElement('div');const title=document.createElement('p');title.textContent=`${u.username} · ${u.admin?'管理员':'普通用户'} · ${u.active?'启用':'禁用'}`;item.append(title);if(!u.admin){const form=document.createElement('form');const region=document.createElement('input');region.placeholder='地区，空为全部';region.value=u.region||'';const sources=document.createElement('input');sources.placeholder='授权账套序号';sources.value=u.source_ids.join(',');const active=document.createElement('input');active.type='checkbox';active.checked=u.active;active.title='账号启用';const button=document.createElement('button');button.textContent='更新权限';form.append(region,sources,active,button);form.addEventListener('submit',async e=>{e.preventDefault();try{await api(`/users/${u.id}/access`,{region:region.value||null,source_ids:parseIds(sources.value),active:active.checked},'PUT');await refreshUsers();$('notice').textContent='权限已更新';}catch(err){$('notice').textContent=err.message;}});item.append(form);}$('users').append(item);}}
+function parseIds(value){if(!value.trim())return [];const ids=value.split(',').map(Number);if(ids.some(n=>!Number.isInteger(n)||n<1))throw new Error('授权账套序号必须为正整数');return ids;}
 bind('login','submit',async e=>{const data=await api('/login',formData(e.target));token=data.access_token;const me=await api('/me');$('auth').hidden=true;$('workspace').hidden=false;$('logout').hidden=false;$('admin').hidden=!me.admin;enterWorkspace(e.target.elements.username.value, me.admin);e.target.reset();await refreshSources();await refreshHistory();if(me.admin)await Promise.all([refreshUsers(),refreshAudit()]);});
 bind('setup','submit',async e=>{const data=formData(e.target);const response=await fetch('/api/setup',{method:'POST',headers:{'Content-Type':'application/json','X-Setup-Token':data.setup_token},body:JSON.stringify({username:data.username,password:data.password})});const result=await response.json();if(!response.ok)throw new Error(typeof result.detail==='string'?result.detail:'初始化输入无效');$('notice').textContent='初始化完成，请登录';e.target.reset();});
-bind('logout','click',async()=>{await api('/logout',{});token='';$('overview-source').replaceChildren();renderRecent([]);await refreshOverview();document.title='电商指标工作台';clearPreview();clearBill();if (typeof resetAgentView === 'function') resetAgentView();$('reconcile').reset();for(const id of ['history','audit','users','result','source-list','source','bill-source','plan'])$(id).replaceChildren();for(const id of ['history-more','audit-more'])$(id).hidden=true;$('workspace').hidden=true;$('admin').hidden=true;$('auth').hidden=false;$('logout').hidden=true;await refreshBillHistory();});
-bind('query','submit',async e=>{clearPreview();const data=formData(e.target);data.source_id=Number(data.source_id);data.channel=data.channel||null;const p=await api('/previews',data);previewId=p.id;$('plan').textContent=`数据源：${p.source}\n指标：${names[p.query.metric]}\n日期：${p.query.start_date} 至 ${p.query.end_date}（含首尾日）\n统计依据：${p.date_basis}\n地区：${p.region||'全部授权地区'}\n渠道：${p.query.channel||'全部'}\n预览有效期：5 分钟`;$('preview').hidden=false;$('result').textContent='';});
+bind('logout','click',async()=>{await api('/logout',{});token='';$('overview-source').replaceChildren();renderRecent([]);await refreshOverview();document.title='电商指标工作台';clearPreview();clearBill();if (typeof resetAgentView === 'function') resetAgentView();if (typeof window.resetCopilotView === 'function') window.resetCopilotView();$('reconcile').reset();for(const id of ['history','audit','users','result','source-list','source','bill-source','plan'])$(id).replaceChildren();for(const id of ['history-more','audit-more'])$(id).hidden=true;$('workspace').hidden=true;$('admin').hidden=true;$('auth').hidden=false;$('logout').hidden=true;await refreshBillHistory();});
+bind('query','submit',async e=>{clearPreview();const data=formData(e.target);data.source_id=Number(data.source_id);data.channel=data.channel||null;const p=await api('/previews',data);previewId=p.id;$('plan').textContent=`当前账套：${p.source}\n统计指标：${names[p.query.metric]}\n日期范围：${p.query.start_date} 至 ${p.query.end_date}（含首尾日）\n统计依据：${p.date_basis}\n适用地区：${p.region||'全部授权地区'}\n渠道筛选：${p.query.channel||'全部渠道'}\n确认有效期：5 分钟（确认后立即执行并留存记录）`;$('preview').hidden=false;$('result').textContent='';});
 $('query').addEventListener('input',clearPreview);
 bind('execute','click',async()=>{if(!previewId)return;const id=previewId;clearPreview();const r=await api(`/previews/${id}/execute`,{});$('result').textContent=`${names[r.metric]}：${formatMetricValue(r.metric, r.value)}（${intFmt.format(r.count)} 条记录）`;await refreshHistory();});
 bind('refresh','click',()=>refreshHistory());
@@ -165,10 +168,10 @@ bind('import','submit', async e => {
 bind('user','submit',async e=>{const d=formData(e.target);await api('/users',{username:d.username,password:d.password,region:d.region||null,source_ids:parseIds(d.sources)});e.target.reset();await refreshUsers();});
 
 let billRevision = 0, billItems = [], shown = 0;
-const billStatuses = {amount_mismatch:'金额不符', system_only:'仅系统', channel_only:'仅渠道', review:'待核对'};
+const billStatuses = {amount_mismatch:'金额不符', system_only:'渠道漏记', channel_only:'渠道多记', review:'待核对'};
 const billStatusTones = {amount_mismatch:'pill-warn', system_only:'pill-danger', channel_only:'pill-danger', review:'pill-info'};
 function billPeriod(report) {
-  return report.start_date ? report.start_date + ' 至 ' + report.end_date : '整个快照';
+  return report.start_date ? report.start_date + ' 至 ' + report.end_date : '整个账套';
 }
 const refreshBillHistory = tablePage(() => {
   const source = $('bill-source').value;
@@ -177,9 +180,9 @@ const refreshBillHistory = tablePage(() => {
   const button = document.createElement('button');
   button.type = 'button';
   button.dataset.reportId = report.id;
-  button.textContent = '查看报告';
-  button.setAttribute('aria-label', '查看报告 #' + report.id);
-  return [numSpan('#' + report.id), new Date(report.created_at).toLocaleString(), billPeriod(report), button];
+  button.textContent = '查看明细';
+  button.setAttribute('aria-label', '查看对账单明细');
+  return [numSpan(String(report.id)), new Date(report.created_at).toLocaleString(), billPeriod(report), button];
 }, 'bill-history-empty');
 function resetBillForm() {
   for (const name of ['bill', 'start_date', 'end_date']) $('reconcile').elements[name].value = '';
@@ -215,9 +218,9 @@ function showBillRows() {
 }
 function showBill(report) {
   billItems = report.items;
-  $('bill-summary').textContent = '报告 #' + report.id + ' · ' + billPeriod(report) + ' · 系统 ' + formatMoney(report.system_total) +
-    ' · 渠道 ' + formatMoney(report.channel_total) + ' · 差额 ' + formatMoney(report.difference) + ' · 已匹配 ' +
-    intFmt.format(report.matched) + ' 笔 · 差异及待核对 ' + intFmt.format(report.items.length) + ' 条';
+  $('bill-summary').textContent = '对账账期：' + billPeriod(report) + ' · 系统总额 ' + formatMoney(report.system_total) +
+    ' · 渠道总额 ' + formatMoney(report.channel_total) + ' · 差额 ' + formatMoney(report.difference) + ' · 已核平 ' +
+    intFmt.format(report.matched) + ' 笔 · 异常明细 ' + intFmt.format(report.items.length) + ' 条';
   showBillRows();
   $('bill-result').hidden = false;
 }
