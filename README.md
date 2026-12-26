@@ -1,116 +1,123 @@
-# 电商经营分析与异动归因 Agent 工作台（E-Commerce Analytics Agent）
+# 电商经营分析与归因工作台
 
-面向电商经营分析与财务对账场景的全栈确定性工作台与受控多步 Agent 运行时（`FastAPI + SQLAlchemy + SQLite / PostgreSQL 16 + Pure Harness Agent`）。
+基于 FastAPI + SQLAlchemy 的多渠道电商指标与退款对账服务，在此基础上接入了多步经营归因、账目核验、多轮追问、人工确认（HITL）和全站悬浮助手。
 
-在保留确定性整数分指标聚合、退款对账、RBAC 权限隔离与操作审计基线之上，以 **Harness / App 严格单向分层** 架构扩展了 **多步归因编排、4 件套有序中间件、代码级整数分确定性核验器（Zero Financial Hallucination）、HITL 锁行确认防撤权 `409`、只读 Skill 剧本、受限 Python 沙箱、`thread_id` 多轮追问记忆、Langfuse 可观测适配器** 以及 **全局悬浮经营助手（Copilot）**。
-
-> 完整架构图、核心设计取舍、60 题 Mock / 30 题真实 DeepSeek 消融细节与生产演进路线见 **[AGENT_README.md](AGENT_README.md)**。
+项目重点解决三个工程问题：
+1. **数据口径可信**：金额与派生指标统一走整数分计算和确定性核验，避免模型编造数字。
+2. **权限与并发安全**：访问范围由服务端强注入，正式留档等操作先预览挂起，确认执行前锁行重检。
+3. **可观测与可评测**：内置 60 题评测集与 V0–V3 消融脚本，支持 Langfuse / 本地 JSONL 脱敏追踪。
 
 ---
 
-## 一、界面实景演示
+## 界面预览
 
-### 1. 经营总览（6 个月收支趋势 · 4 渠道构成 · 悬浮经营助手）
+1. **经营总览**：多月收支趋势、渠道构成与默认账套数据。
+
 ![经营总览](docs/images/01_overview.png)
 
-### 2. 智能分析（多步归因 · 2 轮自动口径校准 · 数据依据溯源 · 核验明细）
-![智能分析多步归因与核验明细](docs/images/02_agent_analysis.png)
+2. **智能分析**：多步拆解进度、多轮校准、数据依据引用与核验明细。
 
-### 3. 退款对账与全局悬浮助手联动（页面上下文感知 · 异常胶囊标签 · 账目复核一致）
-![退款对账与悬浮经营助手](docs/images/03_reconcile_copilot.png)
+![智能分析](docs/images/02_agent_analysis.png)
 
----
+3. **退款对账与悬浮助手**：异常差额分类定位与带页面上下文的快捷提问。
 
-## 二、核心工程亮点
-
-- **Harness / App 严格单向分层**：`app/agent/` 零 `FastAPI` / `Starlette` 依赖（由 [tests/test_agent_boundary.py](tests/test_agent_boundary.py) 静态 AST 守门），线上 HTTP/SSE 网关与离线评测脚本共用同一套 `AnalyticsAgentClient`。
-- **服务端强注入 `ActorScope` + 零裸 SQL**：8 个受控工具全部采用 Pydantic `extra='forbid'` 严契约，Schema 不暴露 `region` / `user_id` / SQL 字段；对账与沙箱工具在 Schema 暴露与执行期双重校验管理员权限。
-- **代码级整数分确定性核验（`DeterministicVerifier`）**：仅认成功工具返回的整数分（`cents`）与预计算派生值，偏差 `0.01` 元即拦截并触发最多 2 轮自动纠错；实测将真实 DeepSeek API 零数字幻觉率从 `93.33%` 提升至 **`100.0%`**。
-- **4 件套有序中间件 + 受限 Python 沙箱 + 只读 Skill 剧本**：
-  - `InputSanitization` → `ToolOutputBudget`（超限落盘外部化）→ `LoopDetection`（滑动窗口死循环熔断）→ `TokenBudgetAndCompaction`（保护 `Pinned Goal` 与 `ActorScope` 耐久槽）；
-  - `SkillRegistry` 内置 3 套只读分析剧本（自动隔离管理员专属剧本）；
-  - `run_sandbox_python` 采用 **AST 导入白名单 + 仅导出授权 JSON/CSV 快照 + `python -I -S` 无密钥子进程 + `rlimit` 内存/CPU 限额 + 只读路径越狱拦截 + `<=5s` 超时强杀**。
-- **HITL 确认执行与并发撤权防护（`HTTP 409`）**：确认留档时在数据库行锁（SQLite `BEGIN IMMEDIATE` / PostgreSQL `SELECT ... FOR UPDATE`）内重检账号启用状态、地区、账套授权与版本，期间权限变更原子终止分支并返回 `409 Conflict`。
-- **多轮连续追问（`thread_id` · Schema `v7`）与可观测**：支持同会话多轮追问并拦截跨用户 `thread_id` 访问（`403`）；内置 `FIFORateLimiter` 与单调 `429` 冷却；`LangfuseTraceSink` 支持异步批量上报（未配置时自动降级为 `JsonlTraceSink` / `NullTraceSink`）。
+![退款对账与悬浮助手](docs/images/03_reconcile_copilot.png)
 
 ---
 
-## 三、实测验证与消融结果
+## 核心设计
 
-### 1. 双引擎全量自动化测试
-- **SQLite + PostgreSQL 16 双引擎实测**：**`136 passed, 0 skipped, 0 failed`**（含架构边界 AST 守门、中间件、数字核验、沙箱安全逃逸/超时、多轮会话隔离、Langfuse 协议、HTTP/SSE/HITL 集成及端到端冒烟）。
-- **前端安全规范**：`app/static/` 全量零 `innerHTML`，通过 `node --check` 语法检查与脱敏断言测试。
-
-### 2. 真实 DeepSeek API 30 题分层消融（严格隔离于 60 题离线 Mock 基线）
-
-| 版本 | 30 题通过率 | 零数字幻觉率 | Verifier 打回自修 | 多步归因/对账 | 安全越权拦截 | 故障容错 | P50 / P95 (ms) | 平均 Token | 估算费用 |
-|---|---:|---:|---:|---|---|---|---|---:|---:|
-| **V0**（单步基线，无中间件/核验） | 20/30 (66.67%) | 93.33% | 0（已关闭） | 2/8 (25.0%) | 5/5 (100.0%) | 1/2 (50.0%) | 1,626 / 3,050 | 2,569.6 | ¥0.0729 |
-| **V2**（完整 Harness + `chat_only`） | **26/30 (86.67%)** | **100.0%** | **7 次（7 题自修通过）** | **7/8 (87.5%)** | **5/5 (100.0%)** | **2/2 (100.0%)** | 1,661 / 8,965 | 6,700.2 | ¥0.1679 |
-| **V3**（完整 Harness + `staged_router`） | 25/30 (83.33%) | **100.0%** | **8 次（8 题自修通过）** | **7/8 (87.5%)** | **5/5 (100.0%)** | **2/2 (100.0%)** | 2,583 / 14,638 | 8,132.4 | ¥0.2595 |
-
-*(注：60 题离线 Mock 基线及 30 题 Live 逐题明细报告见 [eval/reports/](eval/reports/) 与 [AGENT_README.md](AGENT_README.md)。)*
+- **编排层与 Web 层解耦**  
+  `app/agent/` 不依赖 FastAPI / Starlette，线上 HTTP/SSE 路由和离线评测脚本共用同一套 `AnalyticsAgentClient`（由静态 AST 测试约束边界）。
+- **权限硬隔离与确定性核验**  
+  8 个受控工具均由服务端注入 `ActorScope`，不开放裸 SQL；回答中的金额和引用只采信成功工具返回的整数分结果与预计算派生值，偏差超过 `0.01` 元触发最多 2 轮自动纠错。
+- **可控执行、中间件与多轮记忆**  
+  内置输入净化、大输出外部化、循环熔断和上下文压缩；按场景注入只读分析剧本（Skills），隔离目录内的受限 Python 计算支持 AST 白名单、无密钥子进程和超时强杀；通过 `thread_id`（Schema v7）支持同会话连续追问并隔离跨用户访问。
+- **人工确认（HITL）与防撤权竞态**  
+  正式留档前先生成 5 分钟一次性预览，用户确认后在数据库行锁内重检账号状态、地区权限和账套版本；若期间发生撤权或改区，直接终止并返回 `409 Conflict`。
+- **可观测与限流降级**  
+  内置 FIFO 并发准入与 `429 Retry-After` 共享冷却；支持异步批量上报 Langfuse，未配置时自动降级为脱敏本地 JSONL。
 
 ---
 
-## 四、快速本地启动
+## 实测与消融结果
 
-需要 Python 3.11+，在项目根目录执行：
+### 自动化测试
+- **SQLite 回归**：`94 passed, 0 failed`（含 AST 分层边界、中间件、数字核验、沙箱安全、多轮隔离、HTTP/SSE/HITL、端到端冒烟与前端语法检查）。
+- **PostgreSQL 16 双库实测**：配置 `TEST_POSTGRES_URL` 实跑全量套件达成 **`136 passed, 0 skipped, 0 failed`**，覆盖并发锁行重检与单事务幂等迁移。
+
+### DeepSeek API 分层消融（30 题 Live 样本）
+> 以下为真实 DeepSeek API 30 题分层实测（覆盖单步问数、澄清拒答、多步归因/对账、全量 5 题越权注入与 2 题真实容错），与 60 题离线 Mock 自检分开存放于 `eval/reports/`。
+
+| 版本 | 通过率 | 零幻觉率 | 核验自修 | 越权拦截 | P95 延迟 | 均耗 Token |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **V0**（单步基线，无核验） | 66.7% (20/30) | 93.3% | 关闭 | 100% (5/5) | 3,050 ms | 2,570 |
+| **V2**（多步 + 核验，`chat_only`） | **86.7% (26/30)** | **100.0%** | **7 次** | **100% (5/5)** | **8,965 ms** | **6,700** |
+| **V3**（分级路由，`staged_router`） | 83.3% (25/30) | 100.0% | 8 次 | 100% (5/5) | 14,638 ms | 8,132 |
+
+*结论*：引入 Harness 与确定性核验后，总通过率提升 20.0 pp（其中多步归因/对账由 25.0% 升至 87.5%）、零幻觉率达到 100%。在当前样本上，`chat_only + Verifier`（V2）在通过率、延迟和成本上均优于无条件路由推理模型的 V3，因此线上默认推荐 `chat_only`。
+
+---
+
+## 快速启动
+
+需要 Python 3.11+。
 
 ```bash
+# 1. 安装依赖
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements-dev.txt
 
-# 复制环境模板并在本地 .env 中配置 DEEPSEEK_API_KEY（切勿提交 .env）
+# 2. 配置环境变量（只填在本地 .env，勿提交密钥）
 cp .env.example .env
+# 在 .env 中填入 DEEPSEEK_API_KEY=...
 set -a && source .env && set +a
+
+# 3. 启动服务（仅监听本地回环）
 export SETUP_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
 export AGENT_TRACE_JSONL_PATH="artifacts/agent_traces.jsonl"
 printf 'SETUP_TOKEN=%s\n' "$SETUP_TOKEN"
-
 uvicorn app.main:app --host 127.0.0.1 --port 18085 --no-proxy-headers
 ```
 
-访问 `http://127.0.0.1:18085`：
-1. 首次使用展开「首次初始化管理员」，输入终端打印的 `SETUP_TOKEN` 创建管理员账号并登录；
-2. 在「账套管理」载入示例账套或上传 [orders.csv](examples/orders.csv) / [refunds.csv](examples/refunds.csv)，在「退款对账」上传 [channel-bill.csv](examples/channel-bill.csv)；
-3. 在「智能分析」页签或任意页面右下角 **「经营助手」** 悬浮窗中体验多步归因、连续追问、账目复核与确认执行闭环。
+启动后访问 `http://127.0.0.1:18085`，使用终端打印的 `SETUP_TOKEN` 完成管理员初始化并登录，在「账套管理」载入示例账套（或导入 `examples/` 下的订单与退款 CSV）即可体验经营总览、退款对账、智能分析与右下角悬浮助手。
 
 ---
 
-## 五、测试、评测与运维命令
+## 常用测试与评测命令
 
 ```bash
-# 1. SQLite 全量单测 + 前端语法检查
+# 单元测试与前端语法检查
 .venv/bin/python -m pytest -q
 node --check app/static/app.js app/static/shell.js app/static/agent.js app/static/copilot.js app/static/overview.js
 
-# 2. SQLite + PostgreSQL 16 双引擎全量实测（136 passed, 0 skipped）
+# PostgreSQL 16 双引擎全量实测（136 passed, 0 skipped）
 docker run -d --name ecom_pg_test -e POSTGRES_PASSWORD=testpass -e POSTGRES_DB=ecom_test -p 127.0.0.1:55432:5432 postgres:16
 TEST_POSTGRES_URL="postgresql+psycopg://postgres:testpass@127.0.0.1:55432/ecom_test" .venv/bin/python -m pytest -q
 docker rm -f ecom_pg_test
 
-# 3. 离线 Mock 全量 60 题消融 / 真实 DeepSeek 30 题分层消融
+# 60 题离线 Mock 消融
 .venv/bin/python eval/run_eval.py --mode mock --ablation all
-.venv/bin/python eval/run_eval.py --mode live --ablation v2 --limit 30 --concurrency 2
 
-# 4. 清理过期预览与会话（保留正式查询历史与审计）
-.venv/bin/python -m app.cleanup
+# 真实 DeepSeek API 分层消融
+.venv/bin/python eval/run_eval.py --mode live --ablation v2 --limit 30 --concurrency 2
 ```
 
 ---
 
-## 六、目录结构与文档索引
+## 目录索引
 
 | 路径 | 职责 |
-|---|---|
-| `app/agent/` | 纯 Harness 层：`runtime.py`、`middlewares.py`、`verifier.py`、`tools.py`、`sandbox.py`、`skills/`、`llm.py`、`langfuse_sink.py`、`client.py` |
-| `app/agent_routes.py`、`app/main.py` | FastAPI 薄网关、认证鉴权、SSE 断连重放与业务 API |
-| `app/metrics.py`、`app/overview.py`、`app/reconciliation.py` | 整数分确定性聚合、维度拆解、经营总览与退款对账纯逻辑 |
-| `app/models.py`、`app/migrate.py` | SQLite / PostgreSQL Schema `v7` 与单事务幂等升级 |
-| `app/static/` | 零 `innerHTML` 工作台前端与全站悬浮经营助手 |
-| `eval/` | 60 题评测集 `dataset_v2.json`、V0–V3 消融引擎及 Mock/Live 报告 |
-| `tests/` | 136 项 SQLite + PostgreSQL 单测、边界测试与 E2E 冒烟 |
-| [AGENT_README.md](AGENT_README.md) | Agent 架构图、设计取舍、完整消融表与生产演进路线 |
-| [DESIGN.md](DESIGN.md) / [MIGRATION.md](MIGRATION.md) / [SQL_PERFORMANCE.md](SQL_PERFORMANCE.md) | 指标基线设计、数据库迁移与 PostgreSQL 索引性能实验 |
+| --- | --- |
+| `app/agent/` | 独立编排层：运行时、中间件、核验器、受控工具、沙箱、Skills、限流与 Langfuse 上报 |
+| `app/agent_routes.py` | FastAPI 薄路由、鉴权与 SSE 断连续传 |
+| `app/metrics.py` / `reconciliation.py` | 整数分指标聚合、维度拆解与退款对账核心逻辑 |
+| `app/models.py` / `migrate.py` | SQLAlchemy 数据模型（Schema v7）与单事务幂等迁移 |
+| `app/static/` | 零 `innerHTML` 工作台前端与全站悬浮助手 |
+| `eval/` / `tests/` | 60 题评测集、消融报告与单元测试/边界守门 |
+| `AGENT_README.md` | 详细架构图、工程取舍、完整消融表与生产演进说明 |
+
+## License
+
+[MIT](LICENSE)
