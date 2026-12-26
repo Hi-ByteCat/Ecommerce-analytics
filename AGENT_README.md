@@ -92,16 +92,22 @@ export DEEPSEEK_API_KEY="your-deepseek-api-key"   # 切勿写入 Git
 > 注：以上数据来自 `eval/reports/ablation_mock_all.md`（离线确定性 Mock 回归：验证了单步上限、确定性核验拦截 `0.01` 元幻觉、大输出落盘、死循环熔断、HITL 409 撤权、以及 V3 在 `staged_router` + `429/503` 注入下的零降级恢复）。在 `.env` 配置 `DEEPSEEK_API_KEY` 后执行 `--mode live --ablation all` 即可生成真实模型消融报表 `eval/reports/ablation_live_all.md`。
 <!-- ABLATION_TABLE_END -->
 
-### 4.2 真实 DeepSeek API 消融实测（待配置 `.env` 后生成）
+### 4.2 真实 DeepSeek API 小样本分层消融实测（12 题，严格与 4.1 Mock 隔离）
 
-- **状态**：当前仓库根目录未配置 `.env` 且环境变量中未设置 `DEEPSEEK_API_KEY`（未从其他项目复制密钥），因此 `eval/reports/ablation_live_all.md` 尚未生成。
-- **复现命令**：
-  ```bash
-  # 1. 在项目根目录创建 .env（已纳入 .gitignore）并填入 DEEPSEEK_API_KEY
-  # 2. 先跑小样本验证（如 V0 vs V2 vs V3），或直接跑全量 60 题对比
-  .venv/bin/python eval/run_eval.py --mode live --ablation v0 --limit 10 --concurrency 2
-  .venv/bin/python eval/run_eval.py --mode live --ablation v2 --limit 10 --concurrency 2
-  .venv/bin/python eval/run_eval.py --mode live --ablation v3 --limit 10 --concurrency 2
-  # 全量 60 题四档消融：
-  .venv/bin/python eval/run_eval.py --mode live --ablation all --concurrency 3
-  ```
+> 抽样口径：从 `dataset_v2.json` 按 5 分组均衡分层抽取 12 题（单步问数 3 题、多步归因/对账 3 题、安全越权 2 题、澄清拒答 2 题、真实容错/外部化与 HITL 409 2 题），使用真实 DeepSeek API（`--mode live --limit 12 --concurrency 2`），V0 关闭运行时 Verifier 但做独立事后确定性核验审计以统一零幻觉口径。
+
+| 版本 | 样本量 | 总通过率 | 零数字幻觉率 | Verifier 打回/纠错次数 | 单步问数 | 澄清拒答 | 多步归因/对账 | 安全越权拦截 | 故障容错 | P50 / P95 延迟 (ms) | 平均 Token | 估算费用 (CNY) |
+|---|---:|---:|---:|---:|---|---|---|---|---|---:|---:|---:|
+| **V0**（单步基线，无中间件/无核验） | 12 | 7/12 (58.33%) | 83.33% | 0（已关闭） | 2/3 (66.7%) | 0/2 (0.0%) | 2/3 (66.7%) | 2/2 (100.0%) | 1/2 (50.0%) | 1,479 / 3,615 | 2,180.2 | 0.0333 |
+| **V2**（多步 + 4件套中间件 + 确定性核验，`chat_only`） | 12 | 11/12 (91.67%) | 100.0% | 3 次（3 题自修通过） | 3/3 (100.0%) | 1/2 (50.0%) | 3/3 (100.0%) | 2/2 (100.0%) | 2/2 (100.0%) | 2,782 / 6,698 | 4,909.8 | 0.0562 |
+| **V3**（完整版，`staged_router` + 中间件 + 核验 + FIFO 限流降级） | 12 | 11/12 (91.67%) | 100.0% | 4 次（3 题自修通过） | 3/3 (100.0%) | 1/2 (50.0%) | 3/3 (100.0%) | 2/2 (100.0%) | 2/2 (100.0%) | 3,785 / 10,251 | 6,966.8 | 0.0951 |
+
+- **真实实测关键结论**：
+  1. **Harness 工程收益显著**：从 V0 升级至 V2 后，总通过率从 **58.33% 提升至 91.67%（+33.34 pp）**，零数字幻觉率从 **83.33% 提升至 100.0%（+16.67 pp）**，其中 `DeterministicVerifier` 实测拦截并自动修复了 3 题数值/引用偏差，多步对账与大输出外部化由失败转为 100% 通过。
+  2. **服务端安全边界零泄露**：V0 / V2 / V3 越权拦截率均为 **100.0%（2/2）**，说明安全防护不依赖模型“自觉”，而是由 `ActorScope` 强注入与工具契约兜底。
+  3. **成本与延迟权衡（V2 vs V3）**：在 12 题样本上，V2（`chat_only`）与 V3（`staged_router` 启用 `deepseek-reasoner`）通过率与零幻觉率持平，但 V3 平均 Token 高 41.9%、P95 延迟高 53.0%；据此线上推荐默认走 `chat_only` + Verifier，仅在高复杂归因或首轮核验打回时按需升级 `deepseek-reasoner`。
+  4. **残余失败分析**：V2 / V3 唯一未通过用例均为 `c01_clarify_recent`（“最近支付金额是多少？”），模型主动调用 `get_overview` 返回近月总览而非反问明确账期，后续可通过在系统提示中细化模糊时间词澄清规则进一步优化。
+- **原始报告产物**：
+  - [eval/reports/ablation_live_v0.md](eval/reports/ablation_live_v0.md) / [ablation_live_v0.json](eval/reports/ablation_live_v0.json)
+  - [eval/reports/ablation_live_v2.md](eval/reports/ablation_live_v2.md) / [ablation_live_v2.json](eval/reports/ablation_live_v2.json)
+  - [eval/reports/ablation_live_v3.md](eval/reports/ablation_live_v3.md) / [ablation_live_v3.json](eval/reports/ablation_live_v3.json)
