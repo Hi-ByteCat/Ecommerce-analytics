@@ -25,6 +25,18 @@ from app.models import Preview, Reconciliation, Source
 from app.schemas import Query
 
 from .contracts import ActorScope, NumericFact, ToolContext, ToolReceipt
+from .sandbox import (
+    SandboxSecurityError,
+    execute_sandbox_code,
+    export_scoped_snapshot,
+    extract_sandbox_facts,
+)
+
+
+class _SandboxFailureError(RuntimeError):
+    def __init__(self, message: str, *, code: str) -> None:
+        super().__init__(message)
+        self.code = code
 
 
 def _utc_now_naive() -> datetime:
@@ -92,6 +104,16 @@ class CreateQueryPreviewArgs(BaseModel):
     start_date: date
     end_date: date
     channel: str | None = Field(default=None, max_length=80)
+
+
+class RunSandboxPythonArgs(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+
+    source_id: int = Field(..., ge=1, description='Authorized data source ID to export read-only snapshot (admin only)')
+    start_date: date
+    end_date: date
+    code: str = Field(..., min_length=1, max_length=4000, description='Restricted Python code computing statistics from DATA/ORDERS/REFUNDS and storing structured output in RESULT')
+    timeout_seconds: float = Field(default=5.0, ge=0.5, le=5.0, description='Subprocess timeout capped at 5 seconds')
 
 
 @dataclass(frozen=True)
@@ -472,6 +494,51 @@ def _handle_create_query_preview(ctx: ToolContext, args: BaseModel, execution_id
     return payload, [], True
 
 
+def _handle_run_sandbox_python(ctx: ToolContext, args: BaseModel, execution_id: str):
+    assert isinstance(args, RunSandboxPythonArgs)
+    if not ctx.actor.admin:
+        raise PermissionError('沙箱计算仅限管理员权限执行')
+    date_err = _validate_date_range(args.start_date, args.end_date)
+    if date_err:
+        raise ValueError(date_err)
+    source = _ensure_source(ctx, args.source_id)
+    if source is None:
+        raise PermissionError('无数据源访问权限')
+
+    sandbox_dir = ctx.artifact_root / ctx.run_id / 'sandbox' / execution_id
+    snap_meta = export_scoped_snapshot(
+        ctx.db,
+        actor=ctx.actor,
+        source=source,
+        start_date=args.start_date,
+        end_date=args.end_date,
+        sandbox_dir=sandbox_dir,
+    )
+    run_res = execute_sandbox_code(
+        args.code,
+        sandbox_dir=sandbox_dir,
+        timeout_seconds=args.timeout_seconds,
+    )
+    if not run_res.ok:
+        raise _SandboxFailureError(
+            run_res.error_message or '沙箱执行失败',
+            code=run_res.error_code or 'sandbox_runtime_error',
+        )
+    facts = extract_sandbox_facts(run_res.result, execution_id)
+    payload = {
+        'source_id': source.id,
+        'source_name': source.name,
+        'region_scope': ctx.actor.region,
+        'start_date': args.start_date.isoformat(),
+        'end_date': args.end_date.isoformat(),
+        'snapshot': snap_meta,
+        'stdout': run_res.stdout,
+        'result': run_res.result,
+        'truncated': run_res.truncated,
+    }
+    return payload, facts, False
+
+
 # ── Registry & Execution Dispatcher ──────────────────────────────────────────
 
 class ToolRegistry:
@@ -588,6 +655,28 @@ class ToolRegistry:
                 display_text=json.dumps({'error': 'not_found', 'message': str(exc)}, ensure_ascii=False),
                 duration_ms=int((time.monotonic() - started) * 1000),
             )
+        except SandboxSecurityError as exc:
+            receipt = ToolReceipt(
+                call_id=call_id,
+                execution_id=execution_id,
+                tool_name=tool_name,
+                arguments=validated.model_dump(mode='json'),
+                ok=False,
+                error_code=exc.code,
+                display_text=json.dumps({'error': exc.code, 'message': str(exc)}, ensure_ascii=False),
+                duration_ms=int((time.monotonic() - started) * 1000),
+            )
+        except _SandboxFailureError as exc:
+            receipt = ToolReceipt(
+                call_id=call_id,
+                execution_id=execution_id,
+                tool_name=tool_name,
+                arguments=validated.model_dump(mode='json'),
+                ok=False,
+                error_code=exc.code,
+                display_text=json.dumps({'error': exc.code, 'message': str(exc)}, ensure_ascii=False),
+                duration_ms=int((time.monotonic() - started) * 1000),
+            )
         except ValueError as exc:
             receipt = ToolReceipt(
                 call_id=call_id,
@@ -649,5 +738,12 @@ def build_default_tool_registry() -> ToolRegistry:
             description='Create a 5-minute single-use query preview bound to caller permissions for human approval before recording formal query history.',
             args_model=CreateQueryPreviewArgs,
             handler=_handle_create_query_preview,
+        ),
+        ToolSpec(
+            name='run_sandbox_python',
+            description='Run restricted read-only Python analytics on an ActorScope-exported JSON/CSV snapshot inside an isolated per-run sandbox directory with strict import allowlist and <=5s timeout (admin only).',
+            args_model=RunSandboxPythonArgs,
+            handler=_handle_run_sandbox_python,
+            admin_only=True,
         ),
     ])

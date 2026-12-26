@@ -61,7 +61,10 @@ def test_tool_schemas_never_expose_scope_override_or_raw_sql():
     registry = build_default_tool_registry()
     admin_scope = ActorScope(user_id=1, region=None, admin=True, allowed_source_ids=frozenset({1}))
     schemas = registry.openai_tool_schemas(admin_scope)
-    assert len(schemas) == 7
+    assert len(schemas) == 8
+    non_admin_scope = ActorScope(user_id=2, region='上海', admin=False, allowed_source_ids=frozenset({1}))
+    non_admin_names = {s['function']['name'] for s in registry.openai_tool_schemas(non_admin_scope)}
+    assert 'run_sandbox_python' not in non_admin_names
     for entry in schemas:
         fn = entry['function']
         params = fn['parameters']
@@ -78,8 +81,8 @@ def test_v5_to_v6_migration_adds_agent_tables_idempotently(isolated_engine):
         conn.exec_driver_sql('DROP TABLE agent_runs')
         conn.exec_driver_sql('UPDATE schema_version SET version=5')
 
-    assert migrate.upgrade(isolated_engine) == 6
-    assert migrate.upgrade(isolated_engine) == 6
+    assert migrate.upgrade(isolated_engine) == migrate.VERSION
+    assert migrate.upgrade(isolated_engine) == migrate.VERSION
 
     inspector = inspect(isolated_engine)
     tables = set(inspector.get_table_names())

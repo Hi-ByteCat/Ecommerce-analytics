@@ -5,6 +5,7 @@ This module belongs to the Agent Harness layer and must never import FastAPI or 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Literal, Protocol, runtime_checkable
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -234,3 +235,4 @@ class ToolContext:
     actor: ActorScope
     run_id: str
     trace_sink: TraceSink = field(default_factory=NullTraceSink)
+    artifact_root: Path = field(default_factory=lambda: Path('artifacts/agent_runs'))

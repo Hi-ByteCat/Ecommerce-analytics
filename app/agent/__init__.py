@@ -56,6 +56,13 @@ from .runtime import (
     RunSnapshot,
     StreamBridge,
 )
+from .sandbox import (
+    SandboxRunResult,
+    SandboxSecurityError,
+    execute_sandbox_code,
+    validate_sandbox_code,
+)
+from .skills import SkillRegistry, SkillSpec, build_default_skill_registry
 from .tools import ToolRegistry, ToolSpec, build_default_tool_registry
 from .verifier import (
     DeterministicVerifier,
@@ -98,6 +105,10 @@ __all__ = [
     'RoutingMode',
     'RunBudget',
     'RunSnapshot',
+    'SandboxRunResult',
+    'SandboxSecurityError',
+    'SkillRegistry',
+    'SkillSpec',
     'StreamBridge',
     'TokenBudgetAndCompactionMiddleware',
     'ToolCall',
@@ -110,9 +121,12 @@ __all__ = [
     'VerificationIssue',
     'VerificationResult',
     'attach_unverified_warning',
+    'build_default_skill_registry',
     'build_default_tool_registry',
     'build_request_messages',
     'build_trace_sink_from_env',
+    'execute_sandbox_code',
     'sanitize_trace_data',
     'select_model',
+    'validate_sandbox_code',
 ]

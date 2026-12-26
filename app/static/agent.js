@@ -1,11 +1,13 @@
 'use strict';
 
 let agentRunId = null;
+let agentThreadId = null;
 let agentApprovalId = null;
 let agentLastSeq = 0;
 let agentAbort = null;
 let agentStepCount = 0;
 let agentApprovalBusy = false;
+let agentTechMeta = {skills: [], verified: null, repairRounds: 0, toolCount: 0, usage: null, priorTurns: 0};
 
 const AGENT_SENSITIVE_KEY_RE = /(api[_-]?key|secret|password|passwd|token|authorization|cookie|dsn|database_url|private_key)/i;
 const AGENT_SECRET_TEXT_RE = /(Bearer\s+[A-Za-z0-9._\-~+/]+=*|sk-[A-Za-z0-9_\-]{6,}|sk-lf-[A-Za-z0-9_\-]{6,}|pk-lf-[A-Za-z0-9_\-]{6,}|postgres(?:ql)?:\/\/[^\s"']+)/gi;
@@ -159,15 +161,17 @@ function setApprovalBusy(busy, statusText) {
   }
 }
 
-function resetAgentView() {
+function resetAgentView(resetThread) {
   if (agentAbort) {
     agentAbort.abort();
     agentAbort = null;
   }
   agentRunId = null;
+  if (resetThread !== false) agentThreadId = null;
   agentApprovalId = null;
   agentLastSeq = 0;
   agentStepCount = 0;
+  agentTechMeta = {skills: [], verified: null, repairRounds: 0, toolCount: 0, usage: null, priorTurns: 0};
   setApprovalBusy(false, '待确认');
   renderEmptyBox($('agent-steps'), '点击上方示例问题或直接提问，这里将实时展示数据核查、交叉测算与账目复核进度。');
   renderEmptyBox($('agent-answer'), '分析完成后将在此呈现经营结论，每项关键数据都会附带可追溯的数据依据。');
@@ -179,10 +183,33 @@ function resetAgentView() {
     warn.open = false;
   }
   if ($('agent-warning-detail')) $('agent-warning-detail').textContent = '';
+  const tech = $('agent-tech-details');
+  if (tech) {
+    tech.hidden = true;
+    tech.open = false;
+  }
+  if ($('agent-tech-body')) $('agent-tech-body').textContent = '';
   const meta = $('agent-meta');
   if (meta) meta.textContent = '等待结果';
   const appr = $('agent-approval');
   if (appr) appr.hidden = true;
+}
+
+function renderTechDetails() {
+  const box = $('agent-tech-details');
+  const body = $('agent-tech-body');
+  if (!box || !body) return;
+  const lines = [];
+  if (agentTechMeta.priorTurns > 0) lines.push('延续同会话历史轮次：' + agentTechMeta.priorTurns + ' 轮');
+  if (agentTechMeta.skills.length) lines.push('命中分析模板：' + agentTechMeta.skills.join('、'));
+  lines.push('核查工具调用：' + agentTechMeta.toolCount + ' 次');
+  lines.push('自动口径校准：' + agentTechMeta.repairRounds + ' 轮');
+  lines.push('账目复核结果：' + (agentTechMeta.verified ? '全部一致' : '存在待复核项'));
+  if (agentTechMeta.usage && agentTechMeta.usage.total_tokens) {
+    lines.push('累计 Token 消耗：' + new Intl.NumberFormat('zh-CN').format(agentTechMeta.usage.total_tokens));
+  }
+  body.textContent = lines.join('\n');
+  box.hidden = false;
 }
 
 function appendAgentStep(label, detail, badge, tone) {
@@ -257,13 +284,19 @@ function handleAgentEvent(ev) {
   if (ev.seq) agentLastSeq = ev.seq;
   const p = ev.payload || {};
   if (ev.event_type === 'run_started' || ev.event_type === 'plan') {
+    if (p.thread_id) agentThreadId = p.thread_id;
     appendAgentStep('梳理分析思路', '已按当前账号权限范围启动分析，正在规划核查步骤…', '进行中', 'tone-plan');
+  } else if (ev.event_type === 'thread_context_loaded') {
+    agentTechMeta.priorTurns = Number(p.prior_turns || 0);
+    appendAgentStep('衔接上文对话', '已关联本会话前 ' + agentTechMeta.priorTurns + ' 轮问答上下文，用于理解追问指代。', '连续追问', 'tone-plan');
   } else if (ev.event_type === 'skill_loaded') {
-    const namesText = Array.isArray(p.skills)
-      ? p.skills.map(s => s.title || '标准分析流程').join('、')
-      : '标准分析流程';
-    appendAgentStep('匹配分析思路', '已启用业务分析模板：' + namesText, '自动归因', 'tone-plan');
+    const skillTitles = Array.isArray(p.skills)
+      ? p.skills.map(s => s.title || '标准分析流程')
+      : ['标准分析流程'];
+    agentTechMeta.skills = skillTitles;
+    appendAgentStep('匹配分析思路', '已启用业务分析模板：' + skillTitles.join('、'), '自动归因', 'tone-plan');
   } else if (ev.event_type === 'tool_start') {
+    agentTechMeta.toolCount += 1;
     appendAgentStep(
       friendlyToolName(p.tool_name),
       formatToolArgsSummary(p.tool_name, p.arguments),
@@ -292,6 +325,7 @@ function handleAgentEvent(ev) {
       p.ok ? 'tone-ok' : 'tone-warn',
     );
   } else if (ev.event_type === 'verify') {
+    if (!p.passed) agentTechMeta.repairRounds += 1;
     const label = p.passed ? '复核通过' : '自动校准中';
     appendAgentStep(
       '账目口径复核',
@@ -311,6 +345,8 @@ function handleAgentEvent(ev) {
   } else if (ev.event_type === 'done') {
     $('agent-approval').hidden = true;
     const hasWarn = Boolean(p.unverified_warning);
+    agentTechMeta.verified = Boolean(p.verified) && !hasWarn;
+    agentTechMeta.usage = p.usage || null;
     appendAgentStep(
       '分析完成',
       hasWarn ? '已生成结论，其中部分口径建议人工复核。' : '已完成全部核查步骤，结论数据与底层账目一致。',
@@ -318,6 +354,7 @@ function handleAgentEvent(ev) {
       hasWarn ? 'tone-warn' : 'tone-ok',
     );
     renderAgentAnswer(p.final_answer || '', Boolean(p.verified), hasWarn);
+    renderTechDetails();
   } else if (ev.event_type === 'cancelled') {
     $('agent-approval').hidden = true;
     appendAgentStep('操作已取消', '本次分析已终止，未产生正式记录。', '已取消', 'tone-muted');
@@ -420,17 +457,31 @@ if ($('agent-question')) {
   });
 }
 
+if ($('agent-new-thread')) {
+  $('agent-new-thread').addEventListener('click', () => {
+    resetAgentView(true);
+    if ($('agent-question')) {
+      $('agent-question').value = '';
+      $('agent-question').focus();
+    }
+    $('notice').textContent = '已开启新的分析对话';
+  });
+}
+
 if ($('agent-form')) {
   bind('agent-form', 'submit', async e => {
-    resetAgentView();
+    resetAgentView(false);
     const d = formData(e.target);
     try {
-      const created = await agentApi('/runs', {
+      const payload = {
         question: (d.question || '').trim(),
         source_id: d.source_id ? Number(d.source_id) : null,
         routing_mode: d.routing_mode || 'staged_router',
-      });
+      };
+      if (agentThreadId) payload.thread_id = agentThreadId;
+      const created = await agentApi('/runs', payload);
       agentRunId = created.id;
+      if (created.thread_id) agentThreadId = created.thread_id;
       await streamAgentRun(agentRunId);
     } catch (err) {
       if (err && err.status === 403) {
@@ -495,10 +546,11 @@ if ($('agent-reject')) {
   });
 }
 
-async function loadAgentRunInFullView(runId) {
+async function loadAgentRunInFullView(runId, threadId) {
   if (!runId || !token) return;
-  resetAgentView();
+  resetAgentView(true);
   agentRunId = runId;
+  if (threadId) agentThreadId = threadId;
   try {
     const evResp = await fetch('/api/agent/runs/' + encodeURIComponent(runId) + '/events?after_seq=0', {
       method: 'GET',

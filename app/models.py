@@ -176,9 +176,11 @@ class AgentRun(Base):
     __tablename__ = 'agent_runs'
     __table_args__ = (
         Index('ix_agent_runs_user_created', 'user_id', 'created_at', 'id'),
+        Index('ix_agent_runs_user_thread_created', 'user_id', 'thread_id', 'created_at', 'id'),
     )
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey('users.id'), index=True)
+    thread_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     source_id: Mapped[int | None] = mapped_column(ForeignKey('sources.id'), nullable=True)
     status: Mapped[str] = mapped_column(String(32), default='queued')
     routing_mode: Mapped[str] = mapped_column(String(32), default='staged_router')

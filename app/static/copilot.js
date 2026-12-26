@@ -3,6 +3,7 @@
 (() => {
   let copilotOpen = false;
   let copilotRunId = null;
+  let copilotThreadId = null;
   let copilotApprovalId = null;
   let copilotLastSeq = 0;
   let copilotAbort = null;
@@ -288,7 +289,10 @@
     if (ev.seq) copilotLastSeq = ev.seq;
     const p = ev.payload || {};
     if (ev.event_type === 'run_started') {
+      if (p.thread_id) copilotThreadId = p.thread_id;
       appendStepBadge('梳理思路', 'tone-plan');
+    } else if (ev.event_type === 'thread_context_loaded') {
+      appendStepBadge('衔接上文 · ' + (p.prior_turns || 1) + ' 轮', 'tone-plan');
     } else if (ev.event_type === 'skill_loaded') {
       appendSkillTags(p.skills || []);
     } else if (ev.event_type === 'tool_start') {
@@ -353,25 +357,28 @@
     }
   }
 
-  function resetCopilotView() {
+  function resetCopilotView(keepOpen) {
     if (copilotAbort) {
       copilotAbort.abort();
       copilotAbort = null;
     }
     copilotRunId = null;
+    copilotThreadId = null;
     copilotApprovalId = null;
     copilotLastSeq = 0;
     copilotBusy = false;
-    copilotOpen = false;
-    const panel = $('copilot-panel');
-    if (panel) panel.hidden = true;
-    const fab = $('copilot-fab');
-    if (fab) fab.setAttribute('aria-expanded', 'false');
+    if (!keepOpen) {
+      copilotOpen = false;
+      const panel = $('copilot-panel');
+      if (panel) panel.hidden = true;
+      const fab = $('copilot-fab');
+      if (fab) fab.setAttribute('aria-expanded', 'false');
+    }
     const feed = $('copilot-feed');
     if (feed) {
       const empty = document.createElement('div');
       empty.className = 'copilot-empty';
-      empty.textContent = '已自动同步当前页面与账套范围。点击上方快捷问题或直接提问，我会为您自动归因、交叉测算并复核每笔账目。';
+      empty.textContent = '已自动同步当前页面与账套范围。支持多轮连续追问，点击上方快捷问题或直接提问即可开始。';
       feed.replaceChildren(empty);
     }
     const expandBtn = $('copilot-expand');
@@ -397,13 +404,20 @@
   if ($('copilot-close')) {
     $('copilot-close').addEventListener('click', () => toggleCopilot(false));
   }
+  if ($('copilot-new')) {
+    $('copilot-new').addEventListener('click', () => {
+      resetCopilotView(true);
+      if ($('copilot-input')) $('copilot-input').focus();
+    });
+  }
   if ($('copilot-expand')) {
     $('copilot-expand').addEventListener('click', async () => {
       const runToOpen = copilotRunId;
+      const threadToOpen = copilotThreadId;
       toggleCopilot(false);
       openView('agent');
       if (runToOpen && typeof window.loadAgentRunInFullView === 'function') {
-        await window.loadAgentRunInFullView(runToOpen);
+        await window.loadAgentRunInFullView(runToOpen, threadToOpen);
       }
     });
   }
@@ -441,12 +455,15 @@
 
       const ctx = currentPageContext();
       try {
-        const created = await agentApi('/runs', {
+        const reqBody = {
           question,
           source_id: ctx.sourceId,
           routing_mode: 'chat_only',
-        });
+        };
+        if (copilotThreadId) reqBody.thread_id = copilotThreadId;
+        const created = await agentApi('/runs', reqBody);
         copilotRunId = created.id;
+        if (created.thread_id) copilotThreadId = created.thread_id;
         if ($('copilot-expand')) $('copilot-expand').disabled = false;
         await streamCopilotRun(copilotRunId);
       } catch (err) {

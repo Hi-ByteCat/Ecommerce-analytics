@@ -40,6 +40,7 @@ class CreateRunRequest(BaseModel):
     question: str = Field(..., min_length=1, max_length=2000)
     source_id: int | None = Field(default=None, ge=1)
     routing_mode: RoutingMode = 'staged_router'
+    thread_id: str | None = Field(default=None, min_length=1, max_length=64)
     max_steps: int = Field(default=8, ge=1, le=20)
     max_total_tokens: int = Field(default=24000, ge=500, le=200000)
 
@@ -54,6 +55,7 @@ class ApprovalDecisionRequest(BaseModel):
 def _snapshot_to_dict(snap: RunSnapshot) -> dict[str, Any]:
     return {
         'id': snap.id,
+        'thread_id': snap.thread_id,
         'user_id': snap.user_id,
         'source_id': snap.source_id,
         'status': snap.status,
@@ -123,6 +125,7 @@ def create_agent_router(
                 body.question,
                 source_id=body.source_id,
                 routing_mode=body.routing_mode,
+                thread_id=body.thread_id,
             )
         except AgentRuntimeError as exc:
             _raise_http(exc)

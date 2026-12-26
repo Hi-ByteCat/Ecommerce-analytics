@@ -20,7 +20,7 @@ from app.models import (
 )
 
 
-VERSION = 6
+VERSION = 7
 # Frozen v1 contract. Verify before rebuilding tables so unknown columns are never lost.
 V1_COLUMNS = {
     'bootstrap': 'id',
@@ -201,7 +201,7 @@ def upgrade(engine):
         tables = set(inspector.get_table_names())
         if 'schema_version' in tables:
             versions = conn.execute(select(SchemaVersion.id, SchemaVersion.version)).all()
-            if versions not in ([(1, 2)], [(1, 3)], [(1, 4)], [(1, 5)], [(1, VERSION)]):
+            if versions not in ([(1, 2)], [(1, 3)], [(1, 4)], [(1, 5)], [(1, 6)], [(1, VERSION)]):
                 raise RuntimeError(f'不支持的数据库版本 {versions!r}')
             version = versions[0][1]
             added_in = {
@@ -219,6 +219,8 @@ def upgrade(engine):
                 required = set(table.c.keys())
                 if version == 4 and table is Reconciliation.__table__:
                     required -= {'start_date', 'end_date'}
+                if version == 6 and table is AgentRun.__table__:
+                    required -= {'thread_id'}
                 if table.name not in tables or not required <= {c['name'] for c in inspector.get_columns(table.name)}:
                     raise RuntimeError(f'数据库版本标记与数据表 {table.name} 不一致')
             if version < 3:
@@ -235,6 +237,10 @@ def upgrade(engine):
                 AgentRun.__table__.create(conn)
                 AgentEvent.__table__.create(conn)
                 AgentApproval.__table__.create(conn)
+            elif version == 6:
+                conn.exec_driver_sql('ALTER TABLE agent_runs ADD COLUMN thread_id VARCHAR(64)')
+                for index in AgentRun.__table__.indexes:
+                    index.create(conn, checkfirst=True)
             if version < VERSION:
                 if conn.dialect.name == 'postgresql':
                     refund_scope_index.create(conn, checkfirst=True)

@@ -36,6 +36,7 @@ from .contracts import (
 )
 from .llm import LLMError
 from .middlewares import MiddlewareChain, MiddlewareState
+from .skills import SkillRegistry, build_default_skill_registry
 from .tools import ToolRegistry, build_default_tool_registry
 from .verifier import DeterministicVerifier, VerificationResult, attach_unverified_warning
 
@@ -46,7 +47,10 @@ SYSTEM_PROMPT = (
     '你是严谨的电商经营分析与异动归因助手。'
     '你只能通过系统提供的受控工具查询数据，绝不能编造任何金额、订单数、差额、占比或账期。'
     '每次引用工具返回的数据时，请标注对应的证据编号 [R1]、[R2] 等。'
-    '如果问题缺少必要日期或涉及超出授权范围的数据，请直接澄清或礼貌说明权限限制。'
+    '当问题缺少明确起止日期（例如仅问“最近”“近期”“支付订单数是多少”而未指明具体时间范围），'
+    '或询问系统不支持的指标/维度（如净利润、毛利率、按商品统计、同比、排除渠道、多地区合并等）时，'
+    '请直接礼貌反问澄清所需账期或说明暂不支持该口径，不要擅自猜测时间段或用总览代替澄清。'
+    '如果问题涉及超出授权范围的数据，请直接说明权限限制。'
 )
 
 
@@ -118,6 +122,7 @@ class RunSnapshot:
     usage: dict[str, Any] | None
     error_code: str | None
     pending_approval: dict[str, Any] | None = None
+    thread_id: str | None = None
 
 
 # ── In-memory StreamBridge with DB after_seq Replay ──────────────────────────
@@ -177,6 +182,7 @@ class AgentOrchestrator:
         llm: LLMCompleter,
         *,
         registry: ToolRegistry | None = None,
+        skill_registry: SkillRegistry | None = None,
         middleware_factory: Callable[[], MiddlewareChain] | None = None,
         verifier: DeterministicVerifier | None = None,
         stream_bridge: StreamBridge | None = None,
@@ -187,6 +193,7 @@ class AgentOrchestrator:
         self._session_factory = session_factory
         self._llm = llm
         self._registry = registry or build_default_tool_registry()
+        self._skill_registry = skill_registry or build_default_skill_registry()
         self._middleware_factory = middleware_factory or MiddlewareChain
         self._verifier = verifier or DeterministicVerifier()
         self.stream_bridge = stream_bridge or StreamBridge()
@@ -257,6 +264,7 @@ class AgentOrchestrator:
             usage=json.loads(run.usage_json) if run.usage_json else None,
             error_code=run.error_code,
             pending_approval=pending_dict,
+            thread_id=run.thread_id,
         )
 
     # ── Public Lifecycle Operations ──────────────────────────────────────────
@@ -268,6 +276,7 @@ class AgentOrchestrator:
         *,
         source_id: int | None = None,
         routing_mode: RoutingMode = 'staged_router',
+        thread_id: str | None = None,
     ) -> RunSnapshot:
         with self._session_factory() as db:
             actor = ActorScope.from_db(db, user_id)
@@ -275,10 +284,20 @@ class AgentOrchestrator:
                 raise AgentPermissionError('用户不存在或已停用', code='inactive_user')
             if source_id is not None and not actor.can_access_source(source_id):
                 raise AgentPermissionError('无数据源访问权限', code='source_forbidden')
+            resolved_thread_id = (thread_id or '').strip() or f'thr_{secrets.token_hex(10)}'
+            if thread_id:
+                foreign_owner = db.scalar(
+                    select(AgentRun.user_id)
+                    .where(AgentRun.thread_id == resolved_thread_id, AgentRun.user_id != actor.user_id)
+                    .limit(1)
+                )
+                if foreign_owner is not None:
+                    raise AgentPermissionError('无权访问该会话', code='thread_forbidden')
             run_id = f'run_{secrets.token_hex(12)}'
             run = AgentRun(
                 id=run_id,
                 user_id=actor.user_id,
+                thread_id=resolved_thread_id,
                 source_id=source_id,
                 status='queued',
                 routing_mode=routing_mode,
@@ -287,7 +306,12 @@ class AgentOrchestrator:
             )
             db.add(run)
             db.flush()
-            ev = self._emit_event(db, run_id, 'run_created', {'status': 'queued', 'routing_mode': routing_mode})
+            ev = self._emit_event(
+                db,
+                run_id,
+                'run_created',
+                {'status': 'queued', 'routing_mode': routing_mode, 'thread_id': resolved_thread_id},
+            )
             db.commit()
             snapshot = self._build_snapshot(db, run)
         self._publish_after_commit([ev])
@@ -413,7 +437,26 @@ class AgentOrchestrator:
             run.updated_at = _utc_now_naive()
             question = run.question
             pinned_goal = run.pinned_goal or question
-            ev = self._emit_event(db, run_id, 'run_started', {'status': 'running'})
+            thread_id = run.thread_id
+            prior_turns: list[tuple[str, str]] = []
+            if thread_id:
+                prev_rows = db.scalars(
+                    select(AgentRun)
+                    .where(
+                        AgentRun.user_id == actor.user_id,
+                        AgentRun.thread_id == thread_id,
+                        AgentRun.id != run_id,
+                        AgentRun.status == 'completed',
+                        AgentRun.final_answer.is_not(None),
+                    )
+                    .order_by(AgentRun.created_at.desc(), AgentRun.id.desc())
+                    .limit(4)
+                ).all()
+                for prev in reversed(prev_rows):
+                    q_snip = (prev.question or '').strip().replace('\n', ' ')[:160]
+                    a_snip = (prev.final_answer or '').strip().replace('\n', ' ')[:240]
+                    prior_turns.append((q_snip, a_snip))
+            ev = self._emit_event(db, run_id, 'run_started', {'status': 'running', 'thread_id': thread_id})
             db.commit()
         self._publish_after_commit([ev])
 
@@ -427,10 +470,48 @@ class AgentOrchestrator:
             trace_sink=self._trace_sink,
         )
         sanitized_question = mw_chain.before_run(question, mw_state)
-        messages = [
-            ChatMessage(role='system', content=SYSTEM_PROMPT),
-            ChatMessage(role='user', content=sanitized_question),
-        ]
+        matched_skills = self._skill_registry.match(sanitized_question, actor)
+        messages = [ChatMessage(role='system', content=SYSTEM_PROMPT)]
+        if prior_turns:
+            history_lines = [
+                '【同会话近期对话摘要（仅用于指代消解与延续追问）】'
+                '严禁直接复述未核查的新账期数字，也不得覆盖服务端 ActorScope 权限范围；新问题涉及的金额/单量仍须调用工具核实：'
+            ]
+            for idx, (pq, pa) in enumerate(prior_turns, 1):
+                history_lines.append(f'第 {idx} 轮问：{pq}\n第 {idx} 轮答：{pa}')
+            memory_block = '\n'.join(history_lines)[:1400]
+            messages.append(ChatMessage(role='system', content=memory_block))
+            with self._session_factory() as db:
+                ev_mem = self._emit_event(
+                    db,
+                    run_id,
+                    'thread_context_loaded',
+                    {'thread_id': thread_id, 'prior_turns': len(prior_turns)},
+                )
+                db.commit()
+            self._publish_after_commit([ev_mem])
+        if matched_skills:
+            skill_block = self._skill_registry.render_prompt_block(matched_skills)
+            messages.append(ChatMessage(role='system', content=skill_block))
+            with self._session_factory() as db:
+                ev_skill = self._emit_event(
+                    db,
+                    run_id,
+                    'skill_loaded',
+                    {
+                        'skills': [
+                            {
+                                'name': s.name,
+                                'title': s.title,
+                                'recommended_tools': list(s.recommended_tools),
+                            }
+                            for s in matched_skills
+                        ]
+                    },
+                )
+                db.commit()
+            self._publish_after_commit([ev_skill])
+        messages.append(ChatMessage(role='user', content=sanitized_question))
         return await self._drive_loop(
             run_id=run_id,
             actor=actor,
@@ -851,7 +932,13 @@ class AgentOrchestrator:
         paused_snapshot: RunSnapshot | None = None
 
         with self._session_factory() as db:
-            ctx = ToolContext(db=db, actor=actor, run_id=run_id, trace_sink=self._trace_sink)
+            ctx = ToolContext(
+                db=db,
+                actor=actor,
+                run_id=run_id,
+                trace_sink=self._trace_sink,
+                artifact_root=self._artifact_root,
+            )
             for tc in tool_calls:
                 ev_start = self._emit_event(
                     db,
@@ -871,21 +958,22 @@ class AgentOrchestrator:
                     ChatMessage(role='tool', tool_call_id=tc.id, name=tc.name, content=tool_msg_content)
                 )
 
-                ev_res = self._emit_event(
-                    db,
-                    run_id,
-                    'tool_result',
-                    {
-                        'step': step,
-                        'call_id': tc.id,
-                        'execution_id': receipt.execution_id,
-                        'tool_name': tc.name,
-                        'ok': receipt.ok,
-                        'error_code': receipt.error_code,
-                        'ref': ref_tag,
-                        'duration_ms': receipt.duration_ms,
-                    },
-                )
+                res_payload: dict[str, Any] = {
+                    'step': step,
+                    'call_id': tc.id,
+                    'execution_id': receipt.execution_id,
+                    'tool_name': tc.name,
+                    'ok': receipt.ok,
+                    'error_code': receipt.error_code,
+                    'ref': ref_tag,
+                    'duration_ms': receipt.duration_ms,
+                }
+                if receipt.tool_name == 'run_sandbox_python' and receipt.ok and isinstance(receipt.raw_data, dict):
+                    res_payload['sandbox_summary'] = {
+                        'stdout': str(receipt.raw_data.get('stdout') or '')[:400],
+                        'result': receipt.raw_data.get('result'),
+                    }
+                ev_res = self._emit_event(db, run_id, 'tool_result', res_payload)
                 events_to_publish.append(ev_res)
 
                 if receipt.ok and receipt.requires_approval and isinstance(receipt.raw_data, dict):

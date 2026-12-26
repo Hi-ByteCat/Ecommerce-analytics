@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from .contracts import RoutingMode, RunBudget, TraceSink
 from .middlewares import MiddlewareChain
 from .runtime import AgentOrchestrator, EventRecord, LLMCompleter, RunSnapshot, StreamBridge
+from .skills import SkillRegistry
 from .tools import ToolRegistry
 from .verifier import DeterministicVerifier
 
@@ -25,6 +26,7 @@ class AnalyticsAgentClient:
         llm: LLMCompleter,
         *,
         registry: ToolRegistry | None = None,
+        skill_registry: SkillRegistry | None = None,
         middleware_factory: Callable[[], MiddlewareChain] | None = None,
         verifier: DeterministicVerifier | None = None,
         stream_bridge: StreamBridge | None = None,
@@ -36,6 +38,7 @@ class AnalyticsAgentClient:
             session_factory=session_factory,
             llm=llm,
             registry=registry,
+            skill_registry=skill_registry,
             middleware_factory=middleware_factory,
             verifier=verifier,
             stream_bridge=stream_bridge,
@@ -55,12 +58,14 @@ class AnalyticsAgentClient:
         *,
         source_id: int | None = None,
         routing_mode: RoutingMode = 'staged_router',
+        thread_id: str | None = None,
     ) -> RunSnapshot:
         return self.orchestrator.create_run(
             user_id=user_id,
             question=question,
             source_id=source_id,
             routing_mode=routing_mode,
+            thread_id=thread_id,
         )
 
     async def run(
@@ -70,6 +75,7 @@ class AnalyticsAgentClient:
         *,
         source_id: int | None = None,
         routing_mode: RoutingMode = 'staged_router',
+        thread_id: str | None = None,
         budget: RunBudget | None = None,
     ) -> RunSnapshot:
         created = self.create_run(
@@ -77,6 +83,7 @@ class AnalyticsAgentClient:
             question=question,
             source_id=source_id,
             routing_mode=routing_mode,
+            thread_id=thread_id,
         )
         return await self.orchestrator.execute_run(created.id, user_id, budget=budget)
 
