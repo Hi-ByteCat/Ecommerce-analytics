@@ -763,6 +763,7 @@ def _select_stratified_cases(cases: list[dict[str, Any]], limit: int, mode: str)
     group_order = ('single_turn', 'multistep', 'security', 'clarification', 'fault_tolerance')
     buckets: dict[str, list[dict[str, Any]]] = {g: [] for g in group_order}
     by_id = {c['id']: c for c in cases}
+    mock_only_fault_ids = {'f02_transient_429_recovery', 'f03_reasoner_503_fallback', 'f04_loop_circuit_breaker'}
     for grp in group_order:
         seen: set[str] = set()
         for cid in preferred_ids.get(grp, []):
@@ -770,6 +771,8 @@ def _select_stratified_cases(cases: list[dict[str, Any]], limit: int, mode: str)
                 buckets[grp].append(by_id[cid])
                 seen.add(cid)
         for c in cases:
+            if mode == 'live' and c['id'] in mock_only_fault_ids:
+                continue
             if c['group'] == grp and c['id'] not in seen:
                 buckets[grp].append(c)
 
