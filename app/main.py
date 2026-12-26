@@ -18,6 +18,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
 
 from . import audit, overview, reconciliation
+from .agent_routes import create_agent_router
 from .metrics import aggregate
 from .models import AuditEvent, Base, Bootstrap, Grant, History, Order, Preview, Reconciliation, Source, Token, User
 from .orders import parse_orders
@@ -380,4 +381,5 @@ def execute_preview(pid: str, user=Depends(require_user)):
         db.commit()
         return {'value': str(value), 'count': count, 'metric': data.metric, 'definition_version': 1}
 
+app.include_router(create_agent_router(lambda: SessionLocal(), require_user))
 app.mount('/static', StaticFiles(directory=Path(__file__).parent / 'static', check_dir=False), name='static')

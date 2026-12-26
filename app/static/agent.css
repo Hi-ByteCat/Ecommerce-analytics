@@ -1,0 +1,8 @@
+/* Lightweight styles for the Agent analysis tab */
+.agent-step { border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px 12px; margin-bottom: 10px; background: #f8fafc; }
+.agent-step-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; }
+.agent-step-body { margin: 0; white-space: pre-wrap; word-break: break-word; font-size: 12px; color: #334155; }
+.agent-badge { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: #e0f2fe; color: #0369a1; font-weight: 600; }
+.agent-ref { display: inline-block; padding: 0 6px; margin: 0 2px; border-radius: 4px; background: #eef2ff; color: #3730a3; font-weight: 600; font-size: 12px; }
+.agent-warning { padding: 10px 12px; border-radius: 8px; background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; font-weight: 600; }
+.agent-answer { white-space: pre-wrap; line-height: 1.7; }

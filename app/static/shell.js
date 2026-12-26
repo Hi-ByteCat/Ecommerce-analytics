@@ -1,6 +1,6 @@
 'use strict';
 
-const viewLabels = {overview:'经营总览', query:'指标查询', sources:'数据源', reconcile:'退款对账',
+const viewLabels = {overview:'经营总览', query:'指标查询', agent:'智能分析', sources:'数据源', reconcile:'退款对账',
                     users:'用户权限', audit:'操作审计'};
 
 function openView(name) {
