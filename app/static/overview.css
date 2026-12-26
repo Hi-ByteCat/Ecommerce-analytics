@@ -1,0 +1,115 @@
+#trend-chart, #channel-chart { min-width: 0; }
+.ov-trend-stage {
+  width: 100%;
+  height: clamp(196px, 19vw, 250px);
+  position: relative;
+  isolation: isolate;
+}
+.ov-trend-canvas, .ov-targets { position: absolute; inset: 0; width: 100%; height: 100%; }
+.ov-chart-hit {
+  position: absolute;
+  top: 6px;
+  bottom: 18px;
+  border: 0;
+  border-radius: 4px;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+  background: transparent;
+  box-shadow: none;
+  cursor: crosshair;
+}
+.ov-chart-hit:hover, .ov-chart-hit:active, .ov-chart-hit:focus {
+  background: transparent;
+  transform: none;
+  box-shadow: none;
+}
+.ov-chart-hit:focus-visible { outline: 1px dashed #388b70; outline-offset: -1px; }
+.ov-chart-tip {
+  position: absolute;
+  top: 7px;
+  z-index: 1;
+  pointer-events: none;
+  max-width: 100%;
+  padding: 10px 12px;
+  border: 1px solid #dbe6df;
+  border-radius: 9px;
+  background: #fff;
+  color: #263f36;
+  box-shadow: 0 4px 18px #183e2e18;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.ov-tip-title { display: block; margin-bottom: 7px; color: #2f4039; }
+.ov-tip-line { display: grid; grid-template-columns: 7px auto 1fr; gap: 6px; align-items: center; line-height: 1.75; }
+.ov-tip-line b { justify-self: end; margin-left: 6px; }
+.ov-dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
+#channel-chart {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  gap: 15px;
+}
+.ov-donut {
+  display: grid;
+  place-items: center;
+  align-self: center;
+  width: clamp(104px, 9vw, 138px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  flex: none;
+}
+.ov-donut-center {
+  width: 71%;
+  height: 71%;
+  border-radius: 50%;
+  background: #fff;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+}
+.ov-donut-center strong { color: #203c32; font-size: 24px; font-weight: 650; line-height: 1.15; font-variant-numeric: tabular-nums; }
+.ov-donut-center span { font-size: 10px; color: #687970; }
+.ov-channel-list { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
+.ov-channel {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 8px minmax(35px, 1fr) auto minmax(42px, auto);
+  gap: 8px;
+  padding: 7px 0;
+  border-top: 1px solid #eef1ee;
+  font-size: 12px;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+.ov-channel:first-child { border: 0; }
+.ov-channel-name { color: #34463e; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.ov-channel-value { color: #65776e; text-align: right; }
+.ov-channel-share { color: #32463a; font-weight: 600; text-align: right; }
+.ov-chart-status {
+  width: 100%;
+  min-height: 164px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: #6e7c74;
+  font-size: 13px;
+}
+.ov-retry { cursor: pointer; background: #eff6f2; color: #12664d; border: 1px solid #d4e4da; border-radius: 6px; padding: 4px 12px; font-size: 12px; }
+@media (max-width: 640px) {
+  .ov-trend-stage { height: 192px; }
+  .ov-channel { gap: 5px; }
+}
+.ov-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

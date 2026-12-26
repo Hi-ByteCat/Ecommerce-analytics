@@ -17,7 +17,7 @@ from sqlalchemy import create_engine, delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
 
-from . import audit, reconciliation
+from . import audit, overview, reconciliation
 from .metrics import aggregate
 from .models import AuditEvent, Base, Bootstrap, Grant, History, Order, Preview, Reconciliation, Source, Token, User
 from .orders import parse_orders
@@ -263,6 +263,15 @@ def sources(user=Depends(require_user)):
         if not user['admin']:
             stmt = stmt.join(Grant).where(Grant.user_id == user['id'])
         return [{'id': s.id, 'name': s.name, 'version': s.version} for s in db.scalars(stmt)]
+
+
+@app.get('/api/sources/{source_id}/overview')
+def source_overview(source_id: int, months: int = 6, user=Depends(require_user)):
+    if months not in (3, 6, 12):
+        raise HTTPException(422, '概览可选择 3、6 或 12 个月')
+    with SessionLocal() as db:
+        source_access(db, source_id, user)
+        return overview.summarize(db, source_id, user['region'], months)
 
 
 @app.post('/api/sources/import', status_code=201)

@@ -11,7 +11,7 @@ async function api(path, body, method) {
 function formData(form) {return Object.fromEntries(new FormData(form));}
 function bind(id, event, action) {$(id).addEventListener(event, async e => {e.preventDefault(); $('notice').textContent=''; const button=e.target.closest('button') || e.target.querySelector('button'); if(button) button.disabled=true; try {await action(e);} catch(err){$('notice').textContent=err.message;} finally{if(button) button.disabled=false;}});}
 function clearPreview(){previewId=null;$('preview').hidden=true;}
-function tablePage(path, tableId, moreId, cells, emptyId) {
+function tablePage(path, tableId, moreId, cells, emptyId, onFirstPage) {
   let next = null, revision = 0;
   return async function load(append = false) {
     if (append && next === null) return;
@@ -30,6 +30,7 @@ function tablePage(path, tableId, moreId, cells, emptyId) {
     try { page = await api(endpoint + '?' + query); }
     catch (err) { if (session === token && request === revision) throw err; return; }
     if (session !== token || request !== revision) return;
+    if (!append && onFirstPage) onFirstPage(page.items);
     for (const item of page.items) {
       const row = table.insertRow();
       for (const value of cells(item)) row.insertCell().append(value ?? '—');
@@ -48,7 +49,7 @@ const refreshHistory = tablePage('/history', 'history', 'history-more', row => {
   if (row.duration_ms != null) scope.push(row.duration_ms + ' ms');
   return [row.id, names[row.metric], row.start_date + ' 至 ' + row.end_date,
           row.value, scope.join(' · ') || '—'];
-});
+}, null, items => renderRecent(items));
 const actions = {
   'user.create': '创建用户', 'user.access': '更新访问权限',
   'source.import': '导入数据源', 'source.demo': '创建演示数据',
@@ -71,6 +72,13 @@ async function refreshSources() {
   const session = token, data = await api('/sources');
   if (session !== token) return;
   const previous = $('bill-source').value;
+  const overview = $('overview-source');
+  const previousOverview = overview.value;
+  overview.replaceChildren(...data.map(s => new Option(s.name, s.id)));
+  if (data.length) {
+    overview.value = data.some(s => String(s.id) === previousOverview) ? previousOverview :
+      String(Math.max(...data.map(s => s.id)));
+  }
   $('source').replaceChildren(...data.map(s => new Option(s.name, s.id)));
   $('bill-source').replaceChildren();
   if (!$('admin').hidden) {
@@ -81,13 +89,13 @@ async function refreshSources() {
   clearBill();
   $('source-list').textContent = data.map(s => `${s.id}: ${s.name}`).join('\n');
   clearPreview();
-  await refreshBillHistory();
+  await Promise.all([refreshOverview(), refreshBillHistory()]);
 }
 async function refreshUsers(){const data=await api('/users');$('users').replaceChildren();for(const u of data){const item=document.createElement('div');const title=document.createElement('p');title.textContent=`${u.username} · ${u.admin?'管理员':'普通用户'} · ${u.active?'启用':'禁用'}`;item.append(title);if(!u.admin){const form=document.createElement('form');const region=document.createElement('input');region.placeholder='地区，空为全部';region.value=u.region||'';const sources=document.createElement('input');sources.placeholder='数据源编号';sources.value=u.source_ids.join(',');const active=document.createElement('input');active.type='checkbox';active.checked=u.active;active.title='账号启用';const button=document.createElement('button');button.textContent='更新权限';form.append(region,sources,active,button);form.addEventListener('submit',async e=>{e.preventDefault();try{await api(`/users/${u.id}/access`,{region:region.value||null,source_ids:parseIds(sources.value),active:active.checked},'PUT');await refreshUsers();$('notice').textContent='权限已更新';}catch(err){$('notice').textContent=err.message;}});item.append(form);}$('users').append(item);}}
 function parseIds(value){if(!value.trim())return [];const ids=value.split(',').map(Number);if(ids.some(n=>!Number.isInteger(n)||n<1))throw new Error('数据源编号必须为正整数');return ids;}
-bind('login','submit',async e=>{const data=await api('/login',formData(e.target));token=data.access_token;const me=await api('/me');$('auth').hidden=true;$('workspace').hidden=false;$('logout').hidden=false;$('admin').hidden=!me.admin;e.target.reset();await refreshSources();await refreshHistory();if(me.admin)await Promise.all([refreshUsers(),refreshAudit()]);});
+bind('login','submit',async e=>{const data=await api('/login',formData(e.target));token=data.access_token;const me=await api('/me');$('auth').hidden=true;$('workspace').hidden=false;$('logout').hidden=false;$('admin').hidden=!me.admin;enterWorkspace(e.target.elements.username.value, me.admin);e.target.reset();await refreshSources();await refreshHistory();if(me.admin)await Promise.all([refreshUsers(),refreshAudit()]);});
 bind('setup','submit',async e=>{const data=formData(e.target);const response=await fetch('/api/setup',{method:'POST',headers:{'Content-Type':'application/json','X-Setup-Token':data.setup_token},body:JSON.stringify({username:data.username,password:data.password})});const result=await response.json();if(!response.ok)throw new Error(typeof result.detail==='string'?result.detail:'初始化输入无效');$('notice').textContent='初始化完成，请登录';e.target.reset();});
-bind('logout','click',async()=>{await api('/logout',{});token='';clearPreview();clearBill();$('reconcile').reset();for(const id of ['history','audit','users','result','source-list','source','bill-source','plan'])$(id).replaceChildren();for(const id of ['history-more','audit-more'])$(id).hidden=true;$('workspace').hidden=true;$('admin').hidden=true;$('auth').hidden=false;$('logout').hidden=true;await refreshBillHistory();});
+bind('logout','click',async()=>{await api('/logout',{});token='';$('overview-source').replaceChildren();renderRecent([]);await refreshOverview();document.title='电商指标工作台';clearPreview();clearBill();$('reconcile').reset();for(const id of ['history','audit','users','result','source-list','source','bill-source','plan'])$(id).replaceChildren();for(const id of ['history-more','audit-more'])$(id).hidden=true;$('workspace').hidden=true;$('admin').hidden=true;$('auth').hidden=false;$('logout').hidden=true;await refreshBillHistory();});
 bind('query','submit',async e=>{clearPreview();const data=formData(e.target);data.source_id=Number(data.source_id);data.channel=data.channel||null;const p=await api('/previews',data);previewId=p.id;$('plan').textContent=`数据源：${p.source}\n指标：${names[p.query.metric]}\n日期：${p.query.start_date} 至 ${p.query.end_date}（含首尾日）\n统计依据：${p.date_basis}\n地区：${p.region||'全部授权地区'}\n渠道：${p.query.channel||'全部'}\n预览有效期：5 分钟`;$('preview').hidden=false;$('result').textContent='';});
 $('query').addEventListener('input',clearPreview);
 bind('execute','click',async()=>{if(!previewId)return;const id=previewId;clearPreview();const r=await api(`/previews/${id}/execute`,{});$('result').textContent=`${names[r.metric]}：${r.value}（${r.count} 条记录）`;await refreshHistory();});
