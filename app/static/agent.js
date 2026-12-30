@@ -140,6 +140,176 @@ function formatRefBadge(refToken) {
   return m ? ('依据 ' + m[1]) : '数据依据';
 }
 
+function appendInlineMarkdown(parent, text) {
+  const tokenRe = /(\*\*[^*\n]+?\*\*|`[^`\n]+?`|\[R\d+\]|\[UNVERIFIED_WARNING\])/g;
+  let lastIdx = 0;
+  let match;
+  while ((match = tokenRe.exec(text)) !== null) {
+    if (match.index > lastIdx) {
+      parent.append(document.createTextNode(text.slice(lastIdx, match.index)));
+    }
+    const tok = match[0];
+    if (tok.startsWith('**') && tok.endsWith('**')) {
+      const strong = document.createElement('strong');
+      appendInlineMarkdown(strong, tok.slice(2, -2));
+      parent.append(strong);
+    } else if (tok.startsWith('`') && tok.endsWith('`')) {
+      const code = document.createElement('code');
+      code.className = 'md-code';
+      code.textContent = tok.slice(1, -1);
+      parent.append(code);
+    } else if (/^\[R\d+\]$/.test(tok)) {
+      const chip = document.createElement('span');
+      chip.className = 'agent-ref';
+      chip.textContent = formatRefBadge(tok);
+      parent.append(chip);
+    } else if (tok === '[UNVERIFIED_WARNING]') {
+      const chip = document.createElement('span');
+      chip.className = 'agent-warn-tag';
+      chip.textContent = '部分口径待人工复核';
+      parent.append(chip);
+    }
+    lastIdx = tokenRe.lastIndex;
+  }
+  if (lastIdx < text.length) {
+    parent.append(document.createTextNode(text.slice(lastIdx)));
+  }
+}
+
+function splitTableRow(line) {
+  let trimmed = line.trim();
+  if (trimmed.startsWith('|')) trimmed = trimmed.slice(1);
+  if (trimmed.endsWith('|')) trimmed = trimmed.slice(0, -1);
+  return trimmed.split('|').map(cell => cell.trim());
+}
+
+function isTableSeparator(line) {
+  const cells = splitTableRow(line);
+  return cells.length >= 2 && cells.every(c => /^:?-{2,}:?$/.test(c));
+}
+
+function renderMarkdownSafe(container, rawText) {
+  container.replaceChildren();
+  const lines = String(rawText || '').replace(/\r\n/g, '\n').split('\n');
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    const trimmed = line.trim();
+    if (!trimmed) {
+      i += 1;
+      continue;
+    }
+    if (/^---+$/.test(trimmed)) {
+      const hr = document.createElement('hr');
+      hr.className = 'md-hr';
+      container.append(hr);
+      i += 1;
+      continue;
+    }
+    const headingMatch = trimmed.match(/^(#{1,4})\s+(.+)$/);
+    if (headingMatch) {
+      const h = document.createElement(headingMatch[1].length <= 2 ? 'h4' : 'h5');
+      h.className = 'md-h';
+      appendInlineMarkdown(h, headingMatch[2]);
+      container.append(h);
+      i += 1;
+      continue;
+    }
+    if (trimmed.includes('|') && i + 1 < lines.length && isTableSeparator(lines[i + 1])) {
+      const headers = splitTableRow(trimmed);
+      const wrap = document.createElement('div');
+      wrap.className = 'md-table-wrap';
+      const table = document.createElement('table');
+      table.className = 'md-table';
+      const thead = document.createElement('thead');
+      const htr = document.createElement('tr');
+      for (const cellText of headers) {
+        const th = document.createElement('th');
+        appendInlineMarkdown(th, cellText);
+        htr.append(th);
+      }
+      thead.append(htr);
+      const tbody = document.createElement('tbody');
+      i += 2;
+      while (i < lines.length && lines[i].trim().includes('|') && !/^---+$/.test(lines[i].trim())) {
+        const rowCells = splitTableRow(lines[i]);
+        const tr = document.createElement('tr');
+        for (let c = 0; c < headers.length; c++) {
+          const td = document.createElement('td');
+          appendInlineMarkdown(td, rowCells[c] || '');
+          tr.append(td);
+        }
+        tbody.append(tr);
+        i += 1;
+      }
+      table.append(thead, tbody);
+      wrap.append(table);
+      container.append(wrap);
+      continue;
+    }
+    if (trimmed.startsWith('>')) {
+      const quote = document.createElement('blockquote');
+      quote.className = 'md-quote';
+      const qLines = [];
+      while (i < lines.length && lines[i].trim().startsWith('>')) {
+        qLines.push(lines[i].trim().replace(/^>\s?/, ''));
+        i += 1;
+      }
+      qLines.forEach((ql, idx) => {
+        if (idx > 0) quote.append(document.createElement('br'));
+        appendInlineMarkdown(quote, ql);
+      });
+      container.append(quote);
+      continue;
+    }
+    if (/^[-*•]\s+/.test(trimmed)) {
+      const ul = document.createElement('ul');
+      ul.className = 'md-list';
+      while (i < lines.length && /^[-*•]\s+/.test(lines[i].trim())) {
+        const li = document.createElement('li');
+        appendInlineMarkdown(li, lines[i].trim().replace(/^[-*•]\s+/, ''));
+        ul.append(li);
+        i += 1;
+      }
+      container.append(ul);
+      continue;
+    }
+    if (/^\d+\.\s+/.test(trimmed)) {
+      const ol = document.createElement('ol');
+      ol.className = 'md-list';
+      while (i < lines.length && /^\d+\.\s+/.test(lines[i].trim())) {
+        const li = document.createElement('li');
+        appendInlineMarkdown(li, lines[i].trim().replace(/^\d+\.\s+/, ''));
+        ol.append(li);
+        i += 1;
+      }
+      container.append(ol);
+      continue;
+    }
+    const p = document.createElement('p');
+    p.className = 'md-p';
+    const paraLines = [];
+    while (
+      i < lines.length &&
+      lines[i].trim() &&
+      !/^---+$/.test(lines[i].trim()) &&
+      !/^#{1,4}\s+/.test(lines[i].trim()) &&
+      !/^>/.test(lines[i].trim()) &&
+      !/^[-*•]\s+/.test(lines[i].trim()) &&
+      !/^\d+\.\s+/.test(lines[i].trim()) &&
+      !(lines[i].trim().includes('|') && i + 1 < lines.length && isTableSeparator(lines[i + 1]))
+    ) {
+      paraLines.push(lines[i].trim());
+      i += 1;
+    }
+    paraLines.forEach((pl, idx) => {
+      if (idx > 0) p.append(document.createElement('br'));
+      appendInlineMarkdown(p, pl);
+    });
+    container.append(p);
+  }
+}
+
 function renderEmptyBox(container, text) {
   if (!container) return;
   const box = document.createElement('div');
@@ -256,22 +426,7 @@ function renderAgentAnswer(text, verified, unverifiedWarning) {
         : '';
     }
   }
-  const parts = safeText.split(/(\[R\d+\]|\[UNVERIFIED_WARNING\])/g);
-  for (const part of parts) {
-    if (/^\[R\d+\]$/.test(part)) {
-      const chip = document.createElement('span');
-      chip.className = 'agent-ref';
-      chip.textContent = formatRefBadge(part);
-      ans.append(chip);
-    } else if (part === '[UNVERIFIED_WARNING]') {
-      const chip = document.createElement('span');
-      chip.className = 'agent-warn-tag';
-      chip.textContent = '部分口径待人工复核';
-      ans.append(chip);
-    } else if (part) {
-      ans.append(document.createTextNode(part));
-    }
-  }
+  renderMarkdownSafe(ans, safeText);
   if ($('agent-meta')) {
     $('agent-meta').textContent = (verified && !hasWarning)
       ? '账目复核：全部一致'

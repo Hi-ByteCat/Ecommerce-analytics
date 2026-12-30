@@ -182,20 +182,24 @@
     }
     const card = document.createElement('div');
     card.className = 'copilot-answer-card';
-    const parts = safeText.split(/(\[R\d+\]|\[UNVERIFIED_WARNING\])/g);
-    for (const part of parts) {
-      if (/^\[R\d+\]$/.test(part)) {
-        const chip = document.createElement('span');
-        chip.className = 'agent-ref';
-        chip.textContent = formatRefBadge(part);
-        card.append(chip);
-      } else if (part === '[UNVERIFIED_WARNING]') {
-        const chip = document.createElement('span');
-        chip.className = 'agent-warn-tag';
-        chip.textContent = '部分口径待人工复核';
-        card.append(chip);
-      } else if (part) {
-        card.append(document.createTextNode(part));
+    if (typeof renderMarkdownSafe === 'function') {
+      renderMarkdownSafe(card, safeText);
+    } else {
+      const parts = safeText.split(/(\[R\d+\]|\[UNVERIFIED_WARNING\])/g);
+      for (const part of parts) {
+        if (/^\[R\d+\]$/.test(part)) {
+          const chip = document.createElement('span');
+          chip.className = 'agent-ref';
+          chip.textContent = formatRefBadge(part);
+          card.append(chip);
+        } else if (part === '[UNVERIFIED_WARNING]') {
+          const chip = document.createElement('span');
+          chip.className = 'agent-warn-tag';
+          chip.textContent = '部分口径待人工复核';
+          card.append(chip);
+        } else if (part) {
+          card.append(document.createTextNode(part));
+        }
       }
     }
     feed.append(card);

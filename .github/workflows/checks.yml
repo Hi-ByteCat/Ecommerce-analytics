@@ -30,7 +30,15 @@ jobs:
       - run: python -m pytest -q
         env:
           TEST_POSTGRES_URL: postgresql+psycopg://analytics:local-test-only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/analytics_test
-      - run: node --check app/static/app.js
+      - name: Check frontend JS syntax
+        run: >-
+          node --check app/static/app.js &&
+          node --check app/static/shell.js &&
+          node --check app/static/overview.js &&
+          node --check app/static/agent.js &&
+          node --check app/static/copilot.js
+      - name: Run 60-case offline mock ablation check
+        run: python eval/run_eval.py --mode mock --ablation all --output-dir /tmp/ci_eval_reports
       - run: docker compose config --quiet
         env:
           SETUP_TOKEN: local-ci-validation

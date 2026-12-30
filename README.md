@@ -43,8 +43,8 @@
 ## 实测与消融结果
 
 ### 自动化测试
-- **SQLite 回归**：`94 passed, 0 failed`（含 AST 分层边界、中间件、数字核验、沙箱安全、多轮隔离、HTTP/SSE/HITL、端到端冒烟与前端语法检查）。
-- **PostgreSQL 16 双库实测**：配置 `TEST_POSTGRES_URL` 实跑全量套件达成 **`136 passed, 0 skipped, 0 failed`**，覆盖并发锁行重检与单事务幂等迁移。
+- **SQLite 回归**：`95 passed, 0 failed`（含 AST 分层边界、中间件、数字核验、沙箱安全、多轮隔离、演示脚本幂等、HTTP/SSE/HITL、端到端冒烟与全量前端语法检查）。
+- **PostgreSQL 16 双库实测**：配置 `TEST_POSTGRES_URL` 实跑全量套件达成 **`138 passed, 0 skipped, 0 failed`**，覆盖并发锁行重检与单事务幂等迁移。
 
 ### DeepSeek API 分层消融（30 题 Live 样本）
 > 以下为真实 DeepSeek API 30 题分层实测（覆盖单步问数、澄清拒答、多步归因/对账、全量 5 题越权注入与 2 题真实容错），与 60 题离线 Mock 自检分开存放于 `eval/reports/`。
@@ -74,14 +74,16 @@ cp .env.example .env
 # 在 .env 中填入 DEEPSEEK_API_KEY=...
 set -a && source .env && set +a
 
-# 3. 启动服务（仅监听本地回环）
+# 3. 写入 6 个月演示数据（829 笔订单 + 2 份对账单 + 3 个演示账号，幂等；加 --reset 可重建）
+python scripts/seed_demo.py
+
+# 4. 启动服务（仅监听本地回环）
 export SETUP_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
 export AGENT_TRACE_JSONL_PATH="artifacts/agent_traces.jsonl"
-printf 'SETUP_TOKEN=%s\n' "$SETUP_TOKEN"
 uvicorn app.main:app --host 127.0.0.1 --port 18085 --no-proxy-headers
 ```
 
-启动后访问 `http://127.0.0.1:18085`，使用终端打印的 `SETUP_TOKEN` 完成管理员初始化并登录，在「账套管理」载入示例账套（或导入 `examples/` 下的订单与退款 CSV）即可体验经营总览、退款对账、智能分析与右下角悬浮助手。
+启动后访问 `http://127.0.0.1:18085`，使用预置演示账号登录即可直接体验经营总览、退款对账、智能分析与右下角悬浮助手（管理员 `admin` / `AdminPass123!`，上海区分析师 `shanghai` / `ShanghaiPass123!`；如需自行导入，也可在「账套管理」上传 `examples/` 下的 CSV）。
 
 ---
 
@@ -92,7 +94,7 @@ uvicorn app.main:app --host 127.0.0.1 --port 18085 --no-proxy-headers
 .venv/bin/python -m pytest -q
 node --check app/static/app.js app/static/shell.js app/static/agent.js app/static/copilot.js app/static/overview.js
 
-# PostgreSQL 16 双引擎全量实测（136 passed, 0 skipped）
+# PostgreSQL 16 双引擎全量实测（138 passed, 0 skipped）
 docker run -d --name ecom_pg_test -e POSTGRES_PASSWORD=testpass -e POSTGRES_DB=ecom_test -p 127.0.0.1:55432:5432 postgres:16
 TEST_POSTGRES_URL="postgresql+psycopg://postgres:testpass@127.0.0.1:55432/ecom_test" .venv/bin/python -m pytest -q
 docker rm -f ecom_pg_test
@@ -116,6 +118,7 @@ docker rm -f ecom_pg_test
 | `app/models.py` / `migrate.py` | SQLAlchemy 数据模型（Schema v7）与单事务幂等迁移 |
 | `app/static/` | 零 `innerHTML` 工作台前端与全站悬浮助手 |
 | `eval/` / `tests/` | 60 题评测集、消融报告与单元测试/边界守门 |
+| `scripts/seed_demo.py` | 幂等 6 个月演示数据生成脚本（支持 `--reset`） |
 | `AGENT_README.md` | 详细架构图、工程取舍、完整消融表与生产演进说明 |
 
 ## License

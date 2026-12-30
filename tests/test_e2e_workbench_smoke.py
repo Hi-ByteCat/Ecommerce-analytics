@@ -140,3 +140,22 @@ def test_e2e_workbench_journey_overview_audit_multiturn_and_hitl(isolated_engine
             assert r_hist.status_code == 200 and len(r_hist.json()['items']) == 1
     finally:
         set_agent_client_override(None)
+
+
+def test_seed_demo_script_is_idempotent_and_audit_json_valid(isolated_engine):
+    from scripts.seed_demo import seed_demo
+    from app.models import AuditEvent
+
+    first = seed_demo(reset=False)
+    assert first['skipped'] is False
+    assert first['orders'] >= 800
+    assert first['refunds'] >= 70
+
+    second = seed_demo(reset=False)
+    assert second['skipped'] is True
+
+    with main.SessionLocal() as db:
+        rows = db.query(AuditEvent).all()
+        assert len(rows) >= 4
+        for row in rows:
+            assert isinstance(json.loads(row.details), dict)
