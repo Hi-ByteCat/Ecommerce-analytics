@@ -24,10 +24,12 @@ def isolated_engine(request, tmp_path, monkeypatch):
             conn.execute(CreateSchema(schema))
         engine = create_engine(url, connect_args={'options': f'-csearch_path={schema}'})
     try:
+        main.attempts.clear()
         monkeypatch.setattr(main, 'engine', engine)
         monkeypatch.setattr(main, 'SessionLocal', sessionmaker(bind=engine))
         yield engine
     finally:
+        main.attempts.clear()
         engine.dispose()
         if admin_engine is not None:
             with admin_engine.begin() as conn:

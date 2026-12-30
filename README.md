@@ -43,8 +43,8 @@
 ## 实测与消融结果
 
 ### 自动化测试
-- **SQLite 回归**：`95 passed, 0 failed`（含 AST 分层边界、中间件、数字核验、沙箱安全、多轮隔离、演示脚本幂等、HTTP/SSE/HITL、端到端冒烟与全量前端语法检查）。
-- **PostgreSQL 16 双库实测**：配置 `TEST_POSTGRES_URL` 实跑全量套件达成 **`138 passed, 0 skipped, 0 failed`**，覆盖并发锁行重检与单事务幂等迁移。
+- **SQLite 回归**：`96 passed, 0 failed`（含 AST 分层边界、中间件、数字核验、沙箱安全、多轮隔离、历史记录隔离、演示脚本幂等、HTTP/SSE/HITL、端到端冒烟与全量前端语法检查）。
+- **PostgreSQL 16 双库实测**：配置 `TEST_POSTGRES_URL` 实跑全量套件达成 **`140 passed, 0 skipped, 0 failed`**，覆盖并发锁行重检与单事务幂等迁移。
 
 ### DeepSeek API 分层消融（30 题 Live 样本）
 > 以下为真实 DeepSeek API 30 题分层实测（覆盖单步问数、澄清拒答、多步归因/对账、全量 5 题越权注入与 2 题真实容错），与 60 题离线 Mock 自检分开存放于 `eval/reports/`。
@@ -94,7 +94,7 @@ uvicorn app.main:app --host 127.0.0.1 --port 18085 --no-proxy-headers
 .venv/bin/python -m pytest -q
 node --check app/static/app.js app/static/shell.js app/static/agent.js app/static/copilot.js app/static/overview.js
 
-# PostgreSQL 16 双引擎全量实测（138 passed, 0 skipped）
+# PostgreSQL 16 双引擎全量实测（140 passed, 0 skipped）
 docker run -d --name ecom_pg_test -e POSTGRES_PASSWORD=testpass -e POSTGRES_DB=ecom_test -p 127.0.0.1:55432:5432 postgres:16
 TEST_POSTGRES_URL="postgresql+psycopg://postgres:testpass@127.0.0.1:55432/ecom_test" .venv/bin/python -m pytest -q
 docker rm -f ecom_pg_test

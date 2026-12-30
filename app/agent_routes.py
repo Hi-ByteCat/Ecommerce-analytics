@@ -67,6 +67,7 @@ def _snapshot_to_dict(snap: RunSnapshot) -> dict[str, Any]:
         'usage': snap.usage,
         'error_code': snap.error_code,
         'pending_approval': snap.pending_approval,
+        'created_at': snap.created_at,
     }
 
 
@@ -134,6 +135,18 @@ def create_agent_router(
         _active_tasks.add(task)
         task.add_done_callback(_active_tasks.discard)
         return _snapshot_to_dict(snap)
+
+    @router.get('/runs')
+    def list_runs(
+        limit: int = QueryParam(default=15, ge=1, le=50),
+        user=Depends(require_user),
+    ):
+        client = _client_override or AnalyticsAgentClient(session_factory, _UnavailableLLM(), stream_bridge=_shared_bridge)
+        try:
+            runs = client.list_runs(user['id'], limit=limit)
+            return {'items': [_snapshot_to_dict(r) for r in runs]}
+        except AgentRuntimeError as exc:
+            _raise_http(exc)
 
     @router.get('/runs/{run_id}')
     def get_run(run_id: str, user=Depends(require_user)):

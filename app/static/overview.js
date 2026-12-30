@@ -278,6 +278,50 @@
     root.replaceChildren(donut, legend);
   }
 
+  function setDelta(id, text, tone) {
+    const node = el(id);
+    if (!node) return;
+    if (!text) {
+      node.hidden = true;
+      node.textContent = '';
+      return;
+    }
+    node.hidden = false;
+    node.className = 'kpi-delta ' + (tone || 'neutral');
+    node.textContent = text;
+  }
+
+  function updateKpiDeltas(data) {
+    const months = data.months || [];
+    const paidTotal = Number(data.paid_amount || 0);
+    const refundTotal = Number(data.refund_amount || 0);
+    const activeMonths = months.filter(m => Number(m.paid_amount || 0) > 0 || Number(m.refund_amount || 0) > 0);
+    if (activeMonths.length >= 2) {
+      const prev = activeMonths[activeMonths.length - 2];
+      const curr = activeMonths[activeMonths.length - 1];
+      const prevPaid = Number(prev.paid_amount || 0);
+      const currPaid = Number(curr.paid_amount || 0);
+      if (prevPaid > 0) {
+        const pct = ((currPaid - prevPaid) / prevPaid) * 100;
+        const sign = pct > 0 ? '+' : '';
+        setDelta('kpi-payment-delta', '最新月环比 ' + sign + pct.toFixed(1) + '%', pct >= 0 ? 'up' : 'down');
+      } else {
+        setDelta('kpi-payment-delta', '', 'neutral');
+      }
+      setDelta('kpi-orders-delta', '覆盖 ' + activeMonths.length + ' 个活跃月', 'neutral');
+    } else {
+      setDelta('kpi-payment-delta', '', 'neutral');
+      setDelta('kpi-orders-delta', '', 'neutral');
+    }
+    setDelta('kpi-average-delta', data.channels && data.channels.length ? (data.channels.length + ' 个渠道合计') : '', 'neutral');
+    if (paidTotal > 0) {
+      const rate = (refundTotal / paidTotal) * 100;
+      setDelta('kpi-refund-delta', '退款率 ' + rate.toFixed(1) + '%', rate >= 10 ? 'down' : 'neutral');
+    } else {
+      setDelta('kpi-refund-delta', '', 'neutral');
+    }
+  }
+
   async function refreshOverview() {
     const sourceSelect = el('overview-source'), rangeSelect = el('overview-months');
     if (!sourceSelect || !rangeSelect) return;
@@ -285,6 +329,7 @@
     const request = ++revision;
     clearTrend();
     for (const id of metrics) el(id).textContent = '—';
+    for (const id of ['kpi-payment-delta', 'kpi-orders-delta', 'kpi-average-delta', 'kpi-refund-delta']) setDelta(id, '', 'neutral');
     el('overview-start-end').textContent = '';
     for (const id of ['trend-chart', 'channel-chart']) {
       showStatus(el(id), source && session ? '正在加载…' : '暂无可用账套');
@@ -301,6 +346,7 @@
       metric('kpi-orders', data.paid_orders, value => integer.format(value));
       metric('kpi-average', data.average_order_value, yuan);
       metric('kpi-refund', data.refund_amount, yuan);
+      updateKpiDeltas(data);
       renderTrend(data.months || [], Number(data.paid_orders) > 0 || Number(data.refund_amount) > 0 || Number(data.paid_amount) > 0);
       renderChannels(data.channels || []);
     } catch (error) {

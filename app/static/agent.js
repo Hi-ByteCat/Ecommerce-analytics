@@ -7,6 +7,8 @@ let agentLastSeq = 0;
 let agentAbort = null;
 let agentStepCount = 0;
 let agentApprovalBusy = false;
+let agentToolNodes = new Map();
+let agentLastAnswerText = '';
 let agentTechMeta = {skills: [], verified: null, repairRounds: 0, toolCount: 0, usage: null, priorTurns: 0};
 
 const AGENT_SENSITIVE_KEY_RE = /(api[_-]?key|secret|password|passwd|token|authorization|cookie|dsn|database_url|private_key)/i;
@@ -129,10 +131,49 @@ function formatVerifyIssues(issues) {
   if (!Array.isArray(issues) || !issues.length) {
     return '发现个别数据口径与底层账目存在细微偏差，正在自动校准。';
   }
-  return issues.slice(0, 6).map((issue, idx) => {
-    const msg = sanitizeAgentText(issue && issue.message, '需与底层账目再次核对');
-    return (idx + 1) + '. ' + msg;
-  }).join('\n');
+  const codeLabels = {
+    unverified_amount: '金额数值口径校准',
+    unverified_number: '数值与底层账目对齐',
+    unverified_count: '订单笔数口径校准',
+    missing_reference: '数据依据引用补齐',
+    invalid_reference: '引用编号核对修正',
+    period_mismatch: '统计账期范围对齐',
+  };
+  const counts = new Map();
+  for (const issue of issues) {
+    const code = (issue && issue.code) ? String(issue.code) : 'other';
+    const label = codeLabels[code] || sanitizeAgentText(issue && issue.message, '账目口径与依据复核');
+    counts.set(label, (counts.get(label) || 0) + 1);
+  }
+  const lines = [];
+  let idx = 1;
+  for (const [label, n] of counts.entries()) {
+    lines.push(idx + '. ' + label + (n > 1 ? '（' + n + ' 处）' : ''));
+    idx += 1;
+    if (idx > 5) break;
+  }
+  return lines.join('\n') + '\n系统正在自动修正并重新复核…';
+}
+
+function copyTextSafe(text, buttonEl, defaultLabel) {
+  if (!text) return;
+  const markDone = () => {
+    if (!buttonEl) return;
+    buttonEl.textContent = '已复制';
+    setTimeout(() => { buttonEl.textContent = defaultLabel || '复制'; }, 1800);
+  };
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(markDone).catch(() => {});
+    return;
+  }
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.style.position = 'fixed';
+  ta.style.opacity = '0';
+  document.body.append(ta);
+  ta.select();
+  try { document.execCommand('copy'); markDone(); } catch (_) {}
+  ta.remove();
 }
 
 function formatRefBadge(refToken) {
@@ -341,8 +382,14 @@ function resetAgentView(resetThread) {
   agentApprovalId = null;
   agentLastSeq = 0;
   agentStepCount = 0;
+  agentToolNodes = new Map();
+  agentLastAnswerText = '';
   agentTechMeta = {skills: [], verified: null, repairRounds: 0, toolCount: 0, usage: null, priorTurns: 0};
   setApprovalBusy(false, '待确认');
+  if ($('agent-copy-btn')) {
+    $('agent-copy-btn').disabled = true;
+    $('agent-copy-btn').textContent = '复制结论';
+  }
   renderEmptyBox($('agent-steps'), '点击上方示例问题或直接提问，这里将实时展示数据核查、交叉测算与账目复核进度。');
   renderEmptyBox($('agent-answer'), '分析完成后将在此呈现经营结论，每项关键数据都会附带可追溯的数据依据。');
   const count = $('agent-steps-count');
@@ -384,11 +431,11 @@ function renderTechDetails() {
 
 function appendAgentStep(label, detail, badge, tone) {
   const container = $('agent-steps');
-  if (!container) return;
+  if (!container) return null;
   if (agentStepCount === 0) container.replaceChildren();
   agentStepCount += 1;
   const count = $('agent-steps-count');
-  if (count) count.textContent = '已完成 ' + agentStepCount + ' 项进度';
+  if (count) count.textContent = '共 ' + agentStepCount + ' 项进度';
   const toneClass = tone || 'tone-plan';
   const item = document.createElement('div');
   item.className = 'agent-step ' + toneClass;
@@ -397,8 +444,9 @@ function appendAgentStep(label, detail, badge, tone) {
   const strong = document.createElement('strong');
   strong.textContent = sanitizeAgentText(label, '分析步骤');
   head.append(strong);
+  let tag = null;
   if (badge) {
-    const tag = document.createElement('span');
+    tag = document.createElement('span');
     tag.className = 'agent-badge ' + toneClass;
     tag.textContent = sanitizeAgentText(badge, '');
     head.append(tag);
@@ -408,6 +456,8 @@ function appendAgentStep(label, detail, badge, tone) {
   body.textContent = sanitizeAgentText(detail, '');
   item.append(head, body);
   container.append(item);
+  container.scrollTop = container.scrollHeight;
+  return {item, strong, tag, body};
 }
 
 function renderAgentAnswer(text, verified, unverifiedWarning) {
@@ -417,6 +467,14 @@ function renderAgentAnswer(text, verified, unverifiedWarning) {
   if (!ans) return;
   ans.replaceChildren();
   const safeText = sanitizeAgentText(text || '', '');
+  agentLastAnswerText = safeText
+    .replace(/\[R(\d+)\]/g, '（依据 $1）')
+    .replace(/\[UNVERIFIED_WARNING\]/g, '[部分口径待人工复核]')
+    .trim();
+  if ($('agent-copy-btn')) {
+    $('agent-copy-btn').disabled = !agentLastAnswerText;
+    $('agent-copy-btn').textContent = '复制结论';
+  }
   const hasWarning = Boolean(unverifiedWarning) || safeText.includes('[UNVERIFIED_WARNING]');
   if (warn) {
     warn.hidden = !hasWarning;
@@ -452,14 +510,19 @@ function handleAgentEvent(ev) {
     appendAgentStep('匹配分析思路', '已启用业务分析模板：' + skillTitles.join('、'), '自动归因', 'tone-plan');
   } else if (ev.event_type === 'tool_start') {
     agentTechMeta.toolCount += 1;
-    appendAgentStep(
+    const argsSummary = formatToolArgsSummary(p.tool_name, p.arguments);
+    const node = appendAgentStep(
       friendlyToolName(p.tool_name),
-      formatToolArgsSummary(p.tool_name, p.arguments),
+      argsSummary,
       '核查中',
       'tone-tool',
     );
+    if (p.call_id && node) {
+      agentToolNodes.set(p.call_id, {node, argsSummary});
+    }
   } else if (ev.event_type === 'tool_result') {
     const status = p.ok ? (p.ref ? formatRefBadge(p.ref) : '已完成') : '已拦截';
+    const nextTone = p.ok ? 'tone-ok' : 'tone-warn';
     let detail = p.ok
       ? ('已完成数据核查（耗时 ' + (p.duration_ms ?? 0) + ' ms）')
       : '当前范围不支持该项查询，已自动跳过。';
@@ -473,12 +536,23 @@ function handleAgentEvent(ev) {
       }
       detail = summaryLines.join('\n');
     }
-    appendAgentStep(
-      friendlyToolName(p.tool_name),
-      detail,
-      status,
-      p.ok ? 'tone-ok' : 'tone-warn',
-    );
+    const existing = p.call_id && agentToolNodes.get(p.call_id);
+    if (existing && existing.node) {
+      agentToolNodes.delete(p.call_id);
+      existing.node.item.className = 'agent-step ' + nextTone;
+      if (existing.node.tag) {
+        existing.node.tag.className = 'agent-badge ' + nextTone;
+        existing.node.tag.textContent = status;
+      }
+      existing.node.body.textContent = existing.argsSummary + '\n' + detail;
+    } else {
+      appendAgentStep(
+        friendlyToolName(p.tool_name),
+        detail,
+        status,
+        nextTone,
+      );
+    }
   } else if (ev.event_type === 'verify') {
     if (!p.passed) agentTechMeta.repairRounds += 1;
     const label = p.passed ? '复核通过' : '自动校准中';
@@ -510,14 +584,17 @@ function handleAgentEvent(ev) {
     );
     renderAgentAnswer(p.final_answer || '', Boolean(p.verified), hasWarn);
     renderTechDetails();
+    refreshAgentRuns();
   } else if (ev.event_type === 'cancelled') {
     $('agent-approval').hidden = true;
     appendAgentStep('操作已取消', '本次分析已终止，未产生正式记录。', '已取消', 'tone-muted');
+    refreshAgentRuns();
   } else if (ev.event_type === 'error') {
     $('agent-approval').hidden = true;
     const safeMsg = sanitizeAgentText(p.message || '本次分析未能完成，请稍后重试。', '本次分析未能完成，请稍后重试。');
     appendAgentStep('分析中断', safeMsg, '未完成', 'tone-danger');
     $('notice').textContent = safeMsg;
+    refreshAgentRuns();
   }
 }
 
@@ -664,6 +741,7 @@ if ($('agent-approve')) {
         );
       }
       await refreshHistory();
+      await refreshAgentRuns();
     } catch (err) {
       $('agent-approval').hidden = true;
       if (err && err.status === 409) {
@@ -689,6 +767,7 @@ if ($('agent-reject')) {
       });
       $('agent-approval').hidden = true;
       appendAgentStep('已取消执行', '本次方案未执行，未写入正式记录。', '已取消', 'tone-muted');
+      await refreshAgentRuns();
     } catch (err) {
       $('agent-approval').hidden = true;
       if (err && err.status === 409) {
@@ -727,10 +806,82 @@ async function loadAgentRunInFullView(runId, threadId) {
         await streamAgentRun(runId);
       }
     }
+    refreshAgentRuns();
   } catch (err) {
     $('notice').textContent = sanitizeAgentText(err && err.message, '打开完整分析视图失败');
   }
 }
 
+const AGENT_RUN_STATUS_LABELS = {
+  completed: {text: '已完成', tone: 'pill-ok'},
+  awaiting_approval: {text: '待确认', tone: 'pill-warn'},
+  running: {text: '分析中', tone: 'pill-info'},
+  queued: {text: '排队中', tone: 'pill-info'},
+  cancelled: {text: '已取消', tone: 'pill-muted'},
+  failed: {text: '未完成', tone: 'pill-danger'},
+};
+
+async function refreshAgentRuns() {
+  const list = $('agent-history-list');
+  if (!list || !token) return;
+  try {
+    const resp = await fetch('/api/agent/runs?limit=12', {
+      method: 'GET',
+      headers: {Authorization: 'Bearer ' + token},
+    });
+    if (!resp.ok) return;
+    const data = await resp.json();
+    const items = Array.isArray(data.items) ? data.items : [];
+    if (!items.length) {
+      renderEmptyBox(list, '暂无历史分析记录。发起首次经营分析后会自动留存，随时可点击回放步骤与结论。');
+      return;
+    }
+    list.replaceChildren();
+    for (const run of items) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'agent-history-item' + (run.id === agentRunId ? ' is-active' : '');
+      const top = document.createElement('div');
+      top.className = 'agent-history-top';
+      const title = document.createElement('strong');
+      title.textContent = sanitizeAgentText(run.question || '经营分析记录', '经营分析记录');
+      const statusMeta = AGENT_RUN_STATUS_LABELS[run.status] || {text: '已完成', tone: 'pill-muted'};
+      const pill = createPill(statusMeta.text, statusMeta.tone);
+      top.append(title, pill);
+
+      const meta = document.createElement('div');
+      meta.className = 'agent-history-meta';
+      const timeSpan = document.createElement('span');
+      timeSpan.textContent = run.created_at ? new Date(run.created_at).toLocaleString() : '刚刚';
+      const rightSpan = document.createElement('span');
+      const v = run.verification;
+      if (run.status === 'completed' && v) {
+        rightSpan.textContent = (v.passed && !v.unverified_warning) ? '账目复核一致 · 回放 →' : '部分口径待复核 · 回放 →';
+      } else {
+        rightSpan.textContent = '点击回放 →';
+      }
+      meta.append(timeSpan, rightSpan);
+      btn.append(top, meta);
+      btn.addEventListener('click', async () => {
+        await loadAgentRunInFullView(run.id, run.thread_id);
+        const grid = document.querySelector('.agent-results-grid');
+        if (grid) grid.scrollIntoView({behavior: 'smooth', block: 'start'});
+      });
+      list.append(btn);
+    }
+  } catch (_) {}
+}
+
+if ($('agent-copy-btn')) {
+  $('agent-copy-btn').addEventListener('click', () => {
+    copyTextSafe(agentLastAnswerText, $('agent-copy-btn'), '复制结论');
+  });
+}
+if ($('agent-history-refresh')) {
+  $('agent-history-refresh').addEventListener('click', () => refreshAgentRuns());
+}
+
+window.copyTextSafe = copyTextSafe;
+window.refreshAgentRuns = refreshAgentRuns;
 window.loadAgentRunInFullView = loadAgentRunInFullView;
 resetAgentView();

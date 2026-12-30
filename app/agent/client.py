@@ -121,6 +121,9 @@ class AnalyticsAgentClient:
     def get_run(self, run_id: str, user_id: int) -> RunSnapshot:
         return self.orchestrator.get_run(run_id, user_id)
 
+    def list_runs(self, user_id: int, *, limit: int = 15) -> list[RunSnapshot]:
+        return self.orchestrator.list_runs(user_id, limit=limit)
+
     def get_events(self, run_id: str, user_id: int, *, after_seq: int = 0) -> list[EventRecord]:
         return self.orchestrator.get_events(run_id, user_id, after_seq=after_seq)
 

@@ -65,8 +65,16 @@
     return {view, viewName, sourceId, sourceName, periodLabel};
   }
 
+  function syncFabVisibility(view) {
+    const fab = $('copilot-fab');
+    if (!fab) return;
+    const activeView = view || currentPageContext().view;
+    fab.hidden = copilotOpen || activeView === 'agent';
+  }
+
   function renderCopilotContext() {
     const ctx = currentPageContext();
+    syncFabVisibility(ctx.view);
     const bar = $('copilot-context');
     if (bar) {
       bar.replaceChildren();
@@ -182,8 +190,9 @@
     }
     const card = document.createElement('div');
     card.className = 'copilot-answer-card';
+    const bodyWrap = document.createElement('div');
     if (typeof renderMarkdownSafe === 'function') {
-      renderMarkdownSafe(card, safeText);
+      renderMarkdownSafe(bodyWrap, safeText);
     } else {
       const parts = safeText.split(/(\[R\d+\]|\[UNVERIFIED_WARNING\])/g);
       for (const part of parts) {
@@ -191,20 +200,40 @@
           const chip = document.createElement('span');
           chip.className = 'agent-ref';
           chip.textContent = formatRefBadge(part);
-          card.append(chip);
+          bodyWrap.append(chip);
         } else if (part === '[UNVERIFIED_WARNING]') {
           const chip = document.createElement('span');
           chip.className = 'agent-warn-tag';
           chip.textContent = '部分口径待人工复核';
-          card.append(chip);
+          bodyWrap.append(chip);
         } else if (part) {
-          card.append(document.createTextNode(part));
+          bodyWrap.append(document.createTextNode(part));
         }
       }
     }
+    const cleanCopyText = safeText
+      .replace(/\[R(\d+)\]/g, '（依据 $1）')
+      .replace(/\[UNVERIFIED_WARNING\]/g, '[部分口径待人工复核]')
+      .trim();
+    const foot = document.createElement('div');
+    foot.className = 'copilot-answer-foot';
+    const copyBtn = document.createElement('button');
+    copyBtn.type = 'button';
+    copyBtn.className = 'copilot-copy-btn';
+    copyBtn.textContent = '复制结论';
+    copyBtn.addEventListener('click', () => {
+      if (typeof window.copyTextSafe === 'function') {
+        window.copyTextSafe(cleanCopyText, copyBtn, '复制结论');
+      }
+    });
+    foot.append(copyBtn);
+    card.append(bodyWrap, foot);
     feed.append(card);
     appendStepBadge(verified && !hasWarn ? '账目复核一致' : '部分口径待复核', verified && !hasWarn ? 'tone-ok' : 'tone-warn');
-    scrollFeed();
+    requestAnimationFrame(() => {
+      const targetTop = Math.max(0, card.offsetTop - feed.offsetTop - 10);
+      feed.scrollTo({top: targetTop, behavior: 'smooth'});
+    });
   }
 
   function appendApprovalCard(payload) {
@@ -250,6 +279,7 @@
           );
         }
         await refreshHistory();
+        if (typeof window.refreshAgentRuns === 'function') window.refreshAgentRuns();
       } catch (err) {
         box.remove();
         const isConflictOrDenied = err && (err.status === 409 || err.status === 403);
@@ -274,6 +304,7 @@
         });
         box.remove();
         appendStepBadge('已取消执行', 'tone-muted');
+        if (typeof window.refreshAgentRuns === 'function') window.refreshAgentRuns();
       } catch (err) {
         box.remove();
         appendStepBadge(sanitizeAgentText(err.message, '取消未能完成'), 'tone-danger');
@@ -316,12 +347,15 @@
       appendApprovalCard(p);
     } else if (ev.event_type === 'done') {
       appendAnswerCard(p.final_answer || '', Boolean(p.verified), Boolean(p.unverified_warning));
+      if (typeof window.refreshAgentRuns === 'function') window.refreshAgentRuns();
     } else if (ev.event_type === 'cancelled') {
       appendStepBadge('已取消', 'tone-muted');
+      if (typeof window.refreshAgentRuns === 'function') window.refreshAgentRuns();
     } else if (ev.event_type === 'error') {
       const msg = sanitizeAgentText(p.message || '本次分析未能完成', '本次分析未能完成');
       appendStepBadge(msg, 'tone-danger');
       $('notice').textContent = msg;
+      if (typeof window.refreshAgentRuns === 'function') window.refreshAgentRuns();
     }
   }
 
@@ -376,7 +410,10 @@
       const panel = $('copilot-panel');
       if (panel) panel.hidden = true;
       const fab = $('copilot-fab');
-      if (fab) fab.setAttribute('aria-expanded', 'false');
+      if (fab) {
+        fab.setAttribute('aria-expanded', 'false');
+      }
+      syncFabVisibility();
     }
     const feed = $('copilot-feed');
     if (feed) {
@@ -396,14 +433,35 @@
     copilotOpen = typeof forceState === 'boolean' ? forceState : !copilotOpen;
     panel.hidden = !copilotOpen;
     fab.setAttribute('aria-expanded', copilotOpen ? 'true' : 'false');
+    syncFabVisibility();
     if (copilotOpen) {
       renderCopilotContext();
       if ($('copilot-input')) $('copilot-input').focus();
     }
   }
 
+  function openCopilotWithPrompt(promptText, autoSend) {
+    if (!token) return;
+    toggleCopilot(true);
+    const input = $('copilot-input');
+    if (!input) return;
+    input.value = String(promptText || '').trim();
+    input.focus();
+    if (autoSend && input.value && !copilotBusy && $('copilot-form')) {
+      $('copilot-form').requestSubmit();
+    }
+  }
+
   if ($('copilot-fab')) {
     $('copilot-fab').addEventListener('click', () => toggleCopilot());
+  }
+  if ($('copilot-wide')) {
+    $('copilot-wide').addEventListener('click', () => {
+      const panel = $('copilot-panel');
+      if (!panel) return;
+      const wide = panel.classList.toggle('is-wide');
+      $('copilot-wide').textContent = wide ? '标准' : '宽屏';
+    });
   }
   if ($('copilot-close')) {
     $('copilot-close').addEventListener('click', () => toggleCopilot(false));
@@ -483,6 +541,7 @@
     if ($(id)) $(id).addEventListener('change', () => { if (copilotOpen) renderCopilotContext(); });
   }
 
+  window.openCopilotWithPrompt = openCopilotWithPrompt;
   window.refreshCopilotContext = renderCopilotContext;
   window.resetCopilotView = resetCopilotView;
   resetCopilotView();

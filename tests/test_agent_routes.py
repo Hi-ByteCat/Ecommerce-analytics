@@ -240,3 +240,33 @@ def test_agent_routes_hitl_approve_reject_and_409_conflict(http_env):
     with main.SessionLocal() as db:
         assert db.get(AgentRun, run3).status == 'failed'
         assert db.scalar(select(func.count()).select_from(History)) == 1
+
+
+def test_agent_runs_list_returns_own_history_and_isolates_users(http_env):
+    llm = _ScriptedLLM([
+        ChatMessage(role='assistant', content='华东第一轮结论。'),
+        ChatMessage(role='assistant', content='华东第二轮结论。'),
+        ChatMessage(role='assistant', content='华北结论。'),
+    ])
+    agent_routes.set_agent_client_override(AnalyticsAgentClient(
+        lambda: main.SessionLocal(), llm, stream_bridge=StreamBridge(), artifact_root=http_env['artifact_root']
+    ))
+    http = http_env['client']
+
+    r1 = http.post('/api/agent/runs', headers=http_env['east_hdr'], json={'question': '华东问题一'}).json()
+    _parse_sse(http.get(f"/api/agent/runs/{r1['id']}/stream", headers=http_env['east_hdr']).text)
+    r2 = http.post('/api/agent/runs', headers=http_env['east_hdr'], json={'question': '华东问题二'}).json()
+    _parse_sse(http.get(f"/api/agent/runs/{r2['id']}/stream", headers=http_env['east_hdr']).text)
+    r3 = http.post('/api/agent/runs', headers=http_env['north_hdr'], json={'question': '华北问题'}).json()
+    _parse_sse(http.get(f"/api/agent/runs/{r3['id']}/stream", headers=http_env['north_hdr']).text)
+
+    east_list = http.get('/api/agent/runs?limit=10', headers=http_env['east_hdr'])
+    assert east_list.status_code == 200
+    east_ids = [item['id'] for item in east_list.json()['items']]
+    assert east_ids == [r2['id'], r1['id']]
+    assert r3['id'] not in east_ids
+    assert all(item['created_at'] for item in east_list.json()['items'])
+
+    north_list = http.get('/api/agent/runs?limit=10', headers=http_env['north_hdr'])
+    assert north_list.status_code == 200
+    assert [item['id'] for item in north_list.json()['items']] == [r3['id']]

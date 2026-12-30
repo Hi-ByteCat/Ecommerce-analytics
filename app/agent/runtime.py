@@ -123,6 +123,7 @@ class RunSnapshot:
     error_code: str | None
     pending_approval: dict[str, Any] | None = None
     thread_id: str | None = None
+    created_at: str | None = None
 
 
 # ── In-memory StreamBridge with DB after_seq Replay ──────────────────────────
@@ -265,6 +266,7 @@ class AgentOrchestrator:
             error_code=run.error_code,
             pending_approval=pending_dict,
             thread_id=run.thread_id,
+            created_at=run.created_at.replace(tzinfo=timezone.utc).isoformat() if run.created_at else None,
         )
 
     # ── Public Lifecycle Operations ──────────────────────────────────────────
@@ -328,6 +330,21 @@ class AgentOrchestrator:
             if run.user_id != actor.user_id and not actor.admin:
                 raise AgentPermissionError()
             return self._build_snapshot(db, run)
+
+    def list_runs(self, user_id: int, *, limit: int = 15) -> list[RunSnapshot]:
+        """List caller's own recent agent runs newest-first (strictly user-scoped)."""
+        capped = max(1, min(int(limit), 50))
+        with self._session_factory() as db:
+            actor = ActorScope.from_db(db, user_id)
+            if actor is None:
+                raise AgentPermissionError('用户不存在或已停用', code='inactive_user')
+            rows = db.scalars(
+                select(AgentRun)
+                .where(AgentRun.user_id == actor.user_id)
+                .order_by(AgentRun.created_at.desc(), AgentRun.id.desc())
+                .limit(capped)
+            ).all()
+            return [self._build_snapshot(db, row) for row in rows]
 
     def get_events(self, run_id: str, user_id: int, *, after_seq: int = 0) -> list[EventRecord]:
         with self._session_factory() as db:
